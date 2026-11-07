@@ -77,43 +77,6 @@ def students(class_id: PositiveID, session: DB, principal: ClassUser, offset: Of
                        "student_number": row.student_number} for row in rows], "total": total, "offset": offset, "limit": limit}
 
 
-@router.get("/exam-banks")
-def banks(session: DB, principal: BankUser, offset: Offset = 0, limit: Limit = 20):
-    rows, total = paginate(session, owned_banks(principal).order_by(ExamBank.bank_id), offset, limit)
-    return {"items": [bank_info(row) for row in rows], "total": total, "offset": offset, "limit": limit}
-
-
-@router.get("/exam-banks/{bank_id}")
-def bank_detail(bank_id: PositiveID, session: DB, principal: BankUser):
-    bank = find(session, owned_banks(principal).where(ExamBank.bank_id == bank_id))
-    return {**bank_info(bank), "questions": [{"question_id": q.question_id, "content": q.content,
-            "question_type": q.question_type, "options": q.options, "answer": q.answer, "analysis": q.analysis,
-            "knowledge_points": q.knowledge_points, "difficulty": q.difficulty, "audit_status": q.audit_status}
-            for q in sorted(bank.questions, key=lambda q: q.question_id)]}
-
-
-@router.post("/exam-banks", status_code=201)
-def create_bank(data: BankData, session: DB, principal: BankUser):
-    bank = ExamBank(**data.model_dump(), teacher_id=principal.profile_id, school_id=principal.school_id)
-    session.add(bank)
-    session.commit()
-    return bank_info(bank)
-
-
-@router.put("/exam-banks/{bank_id}")
-def update_bank(bank_id: PositiveID, data: BankData, session: DB, principal: BankUser):
-    bank = find(session, owned_banks(principal).where(ExamBank.bank_id == bank_id))
-    bank.name, bank.description = data.name, data.description
-    session.commit()
-    return bank_info(bank)
-
-
-@router.delete("/exam-banks/{bank_id}", status_code=204)
-def delete_bank(bank_id: PositiveID, session: DB, principal: BankUser):
-    delete_resource(session, find(session, owned_banks(principal).where(ExamBank.bank_id == bank_id)))
-    return Response(status_code=204)
-
-
 @router.get("/exams")
 def exams(session: DB, principal: ExamUser, offset: Offset = 0, limit: Limit = 20):
     rows, total = paginate(session, managed_exams(principal).order_by(ExamPaper.paper_id), offset, limit)

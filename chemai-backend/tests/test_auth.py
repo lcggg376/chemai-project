@@ -198,7 +198,7 @@ def test_teacher_management(client, seeded):
     assert client.put(path, headers=headers, json={"name": "重命名"}).json()["name"] == "重命名"
     assert client.put(path, headers=login(client, "colleague"), json={"name": "越权"}).status_code == 404
     assert client.delete(path, headers=headers).status_code == 204
-    assert client.delete(f"/api/exam-banks/{seeded['bank']}", headers=headers).status_code == 409
+    assert client.delete(f"/api/exam-banks/{seeded['bank']}", headers=headers).status_code == 204
     exam = client.post("/api/exams", headers=headers, json={"name": "新考试", "class_id": seeded["class"]})
     assert exam.status_code == 201
     exam_path = f"/api/exams/{exam.json()['paper_id']}"

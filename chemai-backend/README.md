@@ -2,6 +2,8 @@
 
 FastAPI 后端，使用 Python 3.12、SQLAlchemy 2.x、SQLite 与 Alembic。
 
+教师出题工作台已实现，入口 `/workbench`。从根目录执行 `./start-workbench.ps1` 可构建并启动（默认 8001 端口）。完整启动、AI 服务配置、API 行为及审核边界见 `../chemai-frontend/README.md`。工作台 API 位于 `/api/workbench`，沿用本节描述的教师 JWT 和题库归属权限。
+
 在本目录下使用 PowerShell 执行：
 
 ```powershell
@@ -45,7 +47,11 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-`downgrade base` 会删除业务表，只用于一次性测试库。实际回退应停止服务并恢复迁移前备份。本轮只有初始迁移 `0001`。
+`downgrade base` 会删除业务表，只用于一次性测试库。实际回退应停止服务并恢复迁移前备份。当前 head 为 `0002`，原始 `0001` 保持不变。
+
+`0002` 为 students、exam_papers、exam_paper_questions 的六项唯一约束区分名称，解决 Alembic 对重名约束的比较不稳定；不改变唯一性列集合或题目业务字段。SQLite 迁移在专用连接中事务化重建三张表并恢复索引，提交前执行全库外键检查；应用连接仍默认开启外键。升级/回退和故障回滚由 `tests/test_migration_0002.py` 使用完整学习引用链验证。该迁移需要在线连接，不支持离线 SQL 生成。
+
+**已有数据库升级前先停止应用并备份**。使用 SQLite 在线备份 API 或 SQLite `.backup` 取得一致备份，不能在 WAL 仍有写入时仅复制主 `.db` 文件。备份后执行 `python -m alembic upgrade head`，再执行 `python -m alembic check`。根目录启动脚本也会执行升级，应在运行脚本前完成备份。本轮只在一次性验收库执行该迁移，未自动升级正常业务库。回退至 `0001` 会恢复原约束名称并保留数据，但也恢复原重名问题；正式环境仍优先用升级前备份回退。
 
 ## 模型关系与边界
 
@@ -90,7 +96,7 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 
 ## 用户认证与权限
 
-认证逻辑位于 `app/auth.py`，ASGI 中间件位于 `app/middleware/auth.py`。JWT 由 **python-jose** 签发与验证，固定 HS256、必需 sub/iat/exp、默认 30 分钟有效期；`ACCESS_TOKEN_EXPIRE_MINUTES` 可设为 1–10080 的整数。启动时要求 `JWT_SECRET_KEY` 至少 32 字节，缺失或无效则启动失败。上方随机生成命令不把密钥写入仓库；若希望重启后已有令牌继续有效，应在部署环境中持久配置同一随机密钥。`.env.example` 仅为配置参考，程序读取进程环境，不自动加载 `.env`。
+认证逻辑位于 `app/auth.py`，ASGI 中间件位于 `app/middleware/auth.py`。JWT 由 **python-jose** 签发与验证，固定 HS256、必需 sub/iat/exp、默认 30 分钟有效期；`ACCESS_TOKEN_EXPIRE_MINUTES` 可设为 1–10080 的整数。启动时要求 `JWT_SECRET_KEY` 至少 32 字节，缺失或无效则启动失败。上方随机生成命令不把密钥写入仓库；若希望重启后已有令牌继续有效，应在部署环境中持久配置同一随机密钥。可编辑被 Git 忽略的 `chemai-backend/.env` 配置模型密钥，根目录 `start-workbench.ps1` 会按字面值导入配置且保留已有非空环境变量，不打印值。直接运行 uvicorn 仍只读取进程环境，不自动加载 `.env`。`.env.example` 提供无真实密钥的模板。
 
 密码用 Argon2 哈希，创建密码要求 12–128 个字符。用户名去首尾空白、不区分大小写，密码保留空白。未知账号、错误密码、已停用账号或未批准教师均返回相同 401；每个保护请求重新读取当前账号和角色，不信任令牌中的角色声明。
 
@@ -115,7 +121,33 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 | GET / PUT / DELETE | `/api/exams/{paper_id}` | 授权考试详情／名称和类型更新／删除 |
 | GET | `/api/students/{student_id}/learning-summary` | 按角色限制的学生成绩、诊断与复习摘要 |
 
-列表支持 offset>=0、limit=1–100，默认 0/20；统计数量只计授权范围。删除被题目或学习历史引用的资源返回 409，考试不能通过更新转移班级。本轮管理接口仅覆盖基础信息，不包含编辑试题、组卷、作答提交或批改流水线。
+列表支持 offset>=0、limit=1–100，默认 0/20；统计数量只计授权范围。题目实体及考试等资源受业务引用保护，不能删除时返回 409；题库文件夹删除现在保留题目（详见下节）。考试不能通过更新转移班级，完整组卷、作答提交或批改流水线尚未实现。
+
+## 题库管理 API 与兼容迁移
+
+前端 `/exam-banks` 沿用教师登录。主 API 为 `/api/banks`，旧 `/api/exam-banks` 指向同一处理逻辑，保留主要字段和路径。
+
+| 方法 | 路径 | 行为 |
+|---|---|---|
+| GET / POST | `/api/banks` | 本人题库分页列表/创建；列表支持 q、region、year，scope=shared 为收到的有效只读分享 |
+| GET / PUT / DELETE | `/api/banks/{id}` | 详情/更新/删除文件夹及成员，删除保留题目；预设题库删除 409 |
+| GET / POST | `/api/banks/{id}/questions` | 分页筛选题目/批量加入已有题目，body 为 question_ids 数组（1–100） |
+| POST | `/api/banks/{id}/questions/remove` | 批量解除关联，保留题目及其他文件夹关联 |
+| DELETE | `/api/banks/{id}/questions/{qid}` | 单题解除关联 |
+| PUT | `/api/banks/{id}/questions/{qid}/position` | position 为零基全局位置，expected_version 为成员列表返回的 order_version；冲突 409 |
+| GET | `/api/banks/{id}/share-candidates` | 同校共同任教年级的有效教师候选，仅创建者可查 |
+| GET / POST | `/api/banks/{id}/shares` | 授权列表/只读分享，POST body 为 teacher_id；重复授权幂等 |
+| DELETE | `/api/banks/{id}/shares/{teacher_id}` | 创建者撤销只读分享，重复撤销幂等 |
+
+成员列表支持 q、question_type、difficulty、source、offset、limit，按持久顺序展示；全部题目和未分类仍按创建时间/标识倒序。`/api/workbench/questions` 增加 question_type、bank_id、unclassified，后两者互斥。批量操作整批校验及提交，无效/越权对象 404；参数无效 422，数据库竞争或保护冲突 409。删除未被业务引用的题目实体会同时清理全部成员；业务引用冲突时全部回滚。
+
+共享接收者只允许在授权题库详情/成员接口读取，写入和个人工作台访问原题仍返回 404。候选、授权和每次共享读取均按 `TeacherClassSubject → Class.grade_id` 复核共同年级，且双方账号有效、教师审核通过、同校；不会按年级名称跨学校匹配。题目所有权保持原教师，不允许把共享题目关联到接收者的题库。
+
+迁移 `0003` 新增题目独立 teacher_id、多对多成员、分享及顺序字段，从旧 bank_id 回填所有权和初始成员，保留原题标识、字段和引用。**兼容性变化**：题目 bank_id 可为 null，不能再靠连接这个字段判断所有者；非空题库删除由原 409 变为删除文件夹并保留题目。前后端应同时升级。
+
+部署前停服务并对 SQLite 数据及 WAL 取得一致备份，再运行既有启动脚本（其中包含 `alembic upgrade head`），或按本文迁移命令单独升级。`0001`、`0002` 未修改，本次开发只迁移一次性测试库。新状态无法由旧单一归属模型无损表示时，降级会在任何改表前拒绝；多文件夹、未分类、有效分享、人工排序或新元数据应使用升级前备份恢复旧应用，不能静默丢弃关系。
+
+`tests/test_banks.py` 与 `tests/test_migration_0003.py` 覆盖题库、排序、分享、权限、事务和带数据兼容迁移；本次逐场景证据在 `openspec/changes/add-question-bank-management/verification.md`。
 
 后续作答接口使用 `Depends(require_permission(Permission.ANSWER_SUBMIT))`，并调用 `own_attempt(session, principal, record_id)` 验证当前学生对考试记录的所有权，不能信任客户端提交的 student_id 或分数。`teaching_classes`、`visible_students`、`owned_banks`、`managed_exams` 为其他业务接口提供同一范围规则。
 

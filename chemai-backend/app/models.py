@@ -11,7 +11,7 @@ from enum import StrEnum
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Enum, ForeignKey, ForeignKeyConstraint, Integer,
-    Numeric, String, Text, UniqueConstraint, event, inspect,
+    Numeric, String, Text, UniqueConstraint, event, inspect, select, func, insert, update,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
 
@@ -184,8 +184,10 @@ class TeacherClassSubject(TimestampMixin, Base):
 class Student(TimestampMixin, Base):
     __tablename__ = "students"
     __table_args__ = (same_school("class_id", "class_id", "classes"),
-                      UniqueConstraint("school_id", "student_number"), UniqueConstraint("student_id", "school_id"),
-                      UniqueConstraint("student_id", "class_id"), CheckConstraint("exercises_completed >= 0", name="exercise_count"))
+                      UniqueConstraint("school_id", "student_number"),
+                      UniqueConstraint("student_id", "school_id", name="uq_students_student_id_school_id"),
+                      UniqueConstraint("student_id", "class_id", name="uq_students_student_id_class_id"),
+                      CheckConstraint("exercises_completed >= 0", name="exercise_count"))
     student_id: Mapped[int] = mapped_column(primary_key=True)
     school_id: Mapped[int] = mapped_column(Integer, index=True)
     class_id: Mapped[int] = mapped_column(Integer, index=True)
@@ -259,22 +261,30 @@ class StudentParentBinding(TimestampMixin, Base):
 
 class ExamBank(TimestampMixin, Base):
     __tablename__ = "exam_banks"
-    __table_args__ = (same_school("teacher_id", "teacher_id", "teachers"), UniqueConstraint("bank_id", "school_id"))
+    __table_args__ = (same_school("teacher_id", "teacher_id", "teachers"), UniqueConstraint("bank_id", "school_id"),
+                      UniqueConstraint("bank_id", "teacher_id", "school_id", name="uq_exam_banks_owner"))
     bank_id: Mapped[int] = mapped_column(primary_key=True)
     school_id: Mapped[int] = mapped_column(Integer, index=True)
     teacher_id: Mapped[int] = mapped_column(Integer, index=True)
     name: Mapped[str] = mapped_column(String(200))
     description: Mapped[str | None] = mapped_column(Text)
+    region: Mapped[str | None] = mapped_column(String(100))
+    year: Mapped[int | None] = mapped_column(Integer)
+    is_system: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0")
+    order_version: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     teacher: Mapped[Teacher] = relationship()
     questions: Mapped[list["Question"]] = relationship(back_populates="bank", passive_deletes="all")
 
 
 class Question(TimestampMixin, Base):
     __tablename__ = "questions"
-    __table_args__ = (same_school("bank_id", "bank_id", "exam_banks"), UniqueConstraint("question_id", "school_id"))
+    __table_args__ = (same_school("bank_id", "bank_id", "exam_banks"), same_school("teacher_id", "teacher_id", "teachers"),
+                      UniqueConstraint("question_id", "school_id"),
+                      UniqueConstraint("question_id", "teacher_id", "school_id", name="uq_questions_owner"))
     question_id: Mapped[int] = mapped_column(primary_key=True)
     school_id: Mapped[int] = mapped_column(Integer, index=True)
-    bank_id: Mapped[int] = mapped_column(Integer, index=True)
+    bank_id: Mapped[int | None] = mapped_column(Integer, index=True)
+    teacher_id: Mapped[int] = mapped_column(Integer, index=True)
     content: Mapped[str] = mapped_column(Text)
     question_type: Mapped[QuestionType] = mapped_column(enum_type(QuestionType))
     options: Mapped[list | None] = mapped_column(SchemaJSON(list[Option]))
@@ -288,10 +298,60 @@ class Question(TimestampMixin, Base):
     bank: Mapped[ExamBank] = relationship(back_populates="questions")
 
 
+class ExamBankQuestion(Base):
+    __tablename__ = "exam_bank_questions"
+    __table_args__ = (
+        UniqueConstraint("bank_id", "question_id", name="uq_exam_bank_questions_member"),
+        ForeignKeyConstraint(["bank_id", "teacher_id", "school_id"],
+                             ["exam_banks.bank_id", "exam_banks.teacher_id", "exam_banks.school_id"], ondelete="CASCADE"),
+        ForeignKeyConstraint(["question_id", "teacher_id", "school_id"],
+                             ["questions.question_id", "questions.teacher_id", "questions.school_id"], ondelete="CASCADE"),
+        CheckConstraint("position >= 0", name="member_position"),
+    )
+    item_id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(Integer, index=True)
+    question_id: Mapped[int] = mapped_column(Integer, index=True)
+    teacher_id: Mapped[int] = mapped_column(Integer)
+    school_id: Mapped[int] = mapped_column(Integer)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    added_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+class ExamBankShare(Base):
+    __tablename__ = "exam_bank_shares"
+    __table_args__ = (
+        UniqueConstraint("bank_id", "teacher_id", name="uq_exam_bank_shares_recipient"),
+        ForeignKeyConstraint(["bank_id", "school_id"], ["exam_banks.bank_id", "exam_banks.school_id"], ondelete="CASCADE"),
+        same_school("teacher_id", "teacher_id", "teachers"),
+    )
+    share_id: Mapped[int] = mapped_column(primary_key=True)
+    bank_id: Mapped[int] = mapped_column(Integer, index=True)
+    teacher_id: Mapped[int] = mapped_column(Integer, index=True)
+    school_id: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+
+
+@event.listens_for(Session, "after_flush")
+def initial_question_membership(session, flush_context):
+    """Keep the legacy Question(bank=...) creation entry point consistent."""
+    connection = session.connection()
+    for question in session.new:
+        if isinstance(question, Question) and question.bank_id is not None:
+            position = connection.scalar(select(func.max(ExamBankQuestion.position)).where(
+                ExamBankQuestion.bank_id == question.bank_id))
+            connection.execute(insert(ExamBankQuestion).values(
+                bank_id=question.bank_id, question_id=question.question_id, teacher_id=question.teacher_id,
+                school_id=question.school_id, position=0 if position is None else position + 1,
+                added_at=question.created_at))
+            connection.execute(update(ExamBank).where(ExamBank.bank_id == question.bank_id).values(
+                order_version=ExamBank.order_version + 1))
+
+
 class ExamPaper(TimestampMixin, Base):
     __tablename__ = "exam_papers"
     __table_args__ = (same_school("class_id", "class_id", "classes"), same_school("teacher_id", "teacher_id", "teachers"),
-                      UniqueConstraint("paper_id", "school_id"), UniqueConstraint("paper_id", "class_id"))
+                      UniqueConstraint("paper_id", "school_id", name="uq_exam_papers_paper_id_school_id"),
+                      UniqueConstraint("paper_id", "class_id", name="uq_exam_papers_paper_id_class_id"))
     paper_id: Mapped[int] = mapped_column(primary_key=True)
     school_id: Mapped[int] = mapped_column(Integer, index=True)
     class_id: Mapped[int] = mapped_column(Integer, index=True)
@@ -308,8 +368,10 @@ class ExamPaper(TimestampMixin, Base):
 class ExamPaperQuestion(TimestampMixin, Base):
     __tablename__ = "exam_paper_questions"
     __table_args__ = (same_school("paper_id", "paper_id", "exam_papers"), same_school("question_id", "question_id", "questions"),
-                      UniqueConstraint("item_id", "paper_id"), UniqueConstraint("paper_id", "question_id"),
-                      UniqueConstraint("paper_id", "sort_order"), CheckConstraint("sort_order >= 0", name="sort_order"),
+                      UniqueConstraint("item_id", "paper_id"),
+                      UniqueConstraint("paper_id", "question_id", name="uq_exam_paper_questions_paper_id_question_id"),
+                      UniqueConstraint("paper_id", "sort_order", name="uq_exam_paper_questions_paper_id_sort_order"),
+                      CheckConstraint("sort_order >= 0", name="sort_order"),
                       CheckConstraint("max_score > 0", name="max_score"))
     item_id: Mapped[int] = mapped_column(primary_key=True)
     school_id: Mapped[int] = mapped_column(Integer)
@@ -438,6 +500,11 @@ def validate_domain(session, flush_context, instances):
         if obj in session.deleted:
             continue
         if isinstance(obj, Question):
+            bank = related(session, obj, "bank", "bank_id", ExamBank)
+            if obj.teacher_id is None and bank is not None:
+                obj.teacher_id = bank.teacher_id or (bank.teacher.teacher_id if bank.teacher else None)
+            if bank is not None and obj.teacher_id != (bank.teacher_id or (bank.teacher.teacher_id if bank.teacher else None)):
+                raise ValueError("题目和题库必须属于同一教师")
             if obj.question_type == QuestionType.CHOICE:
                 labels = [x["label"] for x in (obj.options or [])]
                 if sorted(labels) != ["A", "B", "C", "D"]:

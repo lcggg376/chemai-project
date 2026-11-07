@@ -26,12 +26,14 @@ ChemAI 是一个化学自适应学习平台，面向教师、学生和家长。
 已初始化最小 FastAPI 骨架，根路径返回 `{"message": "ChemAI API is running"}`。
 已实现 18 个 SQLAlchemy 模型，覆盖组织、三角色账户档案、题库、试卷、学生多次考试作答、诊断报告、错题与复习、亲子绑定；默认 SQLite 库 `chemai-backend/data/chemai.db` 已迁移至 `0001`。
 已实现 python-jose JWT 登录、Argon2 密码哈希、教师／学生／家长角色与对象级权限，认证逻辑位于 `app/auth.py`，默认保护 API 的中间件位于 `app/middleware/auth.py`。
-提供本地账号初始化命令、教师题库与考试基础信息管理、任教班级名单及可见学生学情摘要。前端、完整组卷／作答批改流程尚未实现，学生作答提供权限与本人考试记录守卫供后续接入。
-启动服务前必须配置 `JWT_SECRET_KEY`（至少 32 字节）；无默认账号密码。后端测试、初始化和启动步骤见 `chemai-backend/README.md`。
+提供本地账号初始化命令、教师题库与考试基础信息管理、任教班级名单及可见学生学情摘要。已新增 Vue3 出题工作台 `/workbench`，支持教师登录、手动题目 CRUD、搜索筛选、出题历史、AI 可编辑草稿及保守的四维规则审核；AI 需配置兼容 Chat Completions 的服务，复杂化学语义仍需人工复核。前端在 `chemai-frontend/`，根目录 `start-workbench.ps1` 默认在 8001 端口构建并启动。完整组卷／作答批改流程尚未实现，学生作答提供权限与本人考试记录守卫供后续接入。
+根目录启动脚本现支持读取 `chemai-backend/.env`，可在本机填写 DeepSeek 密钥，文件已被 Git 忽略；已有非空进程环境变量优先，直接运行 uvicorn 不自动读文件。启动服务前必须配置 `JWT_SECRET_KEY`（至少 32 字节）；无默认账号密码。后端测试、初始化和启动步骤见 `chemai-backend/README.md`。
 Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.env`、SQLite 数据库和本地工具安装文件。
-已执行 `openspec init --tools codex` 初始化并刷新规格体系。
+已执行 `openspec init --tools codex` 初始化并刷新规格体系。出题工作台变更 `add-question-authoring-workbench` 的 29/29 项任务及 41 个场景已验收完成，两个能力同步至主规格，记录归档于 `openspec/changes/archive/2026-11-07-add-question-authoring-workbench/`。最终后端 340 项、公式 3 项、本地配置 8 项检查及前端生产构建通过；真实 DeepSeek 已在独立库通过生成、修改、审核入库及历史回读，用户人工确认原生刷新/关闭提醒及取消后文字保留。新增兼容迁移 `0002` 修复三张表六项唯一约束重名，原 `0001` 不变；默认业务库未在本轮自动升级，运行启动脚本前应停服备份。
 
 ## Codex 开发工具
+
+题库管理已扩展为独立 `/exam-banks` 页面和 `/api/banks` API（旧 `/api/exam-banks` 兼容），支持多个题库、题目多对多加入/移除、持久排序、数量与创建时间，以及同校共同任教年级指定教师的可撤销只读分享。新增 `0003` 回填题目独立所有权和成员关系；正常业务库未自动升级。题库管理变更及最新验收见 `openspec/changes/add-question-bank-management/verification.md`。
 
 - OpenSpec CLI `1.10.0`：已在当前项目初始化，配置位于 `openspec/config.yaml`，Codex 入口为 `$openspec-propose`。
 - Gstack `1.69.0`：使用本地源码包，通过 `setup --host codex` 安装。QA 技能实际名称为 `$qa`。

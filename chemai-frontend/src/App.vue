@@ -1,0 +1,103 @@
+<script setup>
+import { ref, computed, watch, onMounted } from 'vue'
+import { render } from './formula.js'
+import BankManager from './BankManager.vue'
+
+import 'katex/dist/katex.min.css'
+const token = ref(sessionStorage.getItem('chemai_token') || '')
+const user = ref(null), username = ref(''), password = ref(''), tab = ref(location.pathname==='/exam-banks'?'bank':'create'), mode = ref('ai')
+const busy = ref(false), error = ref(''), notice = ref(''), banks = ref([]), rows = ref([]), total = ref(0)
+const search = ref(''), filterDifficulty = ref(''), filterSource = ref(''), page = ref(0), listBusy = ref(false)
+const bankName = ref(''), report = ref(null), reviewed = ref(false), editId = ref(null), draftToken = ref(null)
+const preview = ref(false), deleteTarget = ref(null), generated = ref(false), dirty = ref(false)
+const topic = ref(''), aiDifficulty = ref('medium'), aiType = ref('choice')
+const labels = {easy:'基础',medium:'中等',hard:'较难',competition:'竞赛'}
+const types = {choice:'单项选择题',fill_blank:'填空题',calculation:'计算题',experiment:'实验题'}
+const statuses = {passed:'通过',warning:'需复核',blocked:'已拦截'}
+const dimensions = {coefficient:'系数配平',condition:'反应条件',product:'产物稳定性',structure:'分子结构'}
+const blank = () => ({content:'',question_type:'choice',options:['','','',''],answer:'A',analysis:'',difficulty:'medium',tags:'',bank_id:''})
+const form = ref(blank())
+const discardPrompt=ref('')
+let discardResolve
+function askDiscard(message){if(!dirty.value)return Promise.resolve(true);discardPrompt.value=message;return new Promise(resolve=>{discardResolve=resolve})}
+function answerDiscard(answer){discardPrompt.value='';const resolve=discardResolve;discardResolve=null;resolve?.(answer)}
+let toastTimer, listVersion = 0
+function tell(message) { notice.value=message; clearTimeout(toastTimer); toastTimer=setTimeout(()=>notice.value='',3500) }
+async function api(path, options={}) {
+  const response=await fetch('/api'+path,{...options,headers:{...(token.value?{Authorization:'Bearer '+token.value}:{}),...(options.body instanceof URLSearchParams?{}:{'Content-Type':'application/json'}),...options.headers}})
+  const data=response.status===204?null:await response.json()
+  if (!response.ok) {
+    if(response.status===401) { token.value='';user.value=null;sessionStorage.removeItem('chemai_token');form.value=blank();dirty.value=false;rows.value=[];banks.value=[];report.value=null;reviewed.value=false;editId.value=null;draftToken.value=null;generated.value=false;preview.value=false }
+    const detail=data?.detail
+    if(detail?.audit_report) report.value=detail.audit_report
+    throw Object.assign(new Error(typeof detail==='string'?detail:detail?.message || (response.status===422?'请检查必填字段、选项和知识点标签':'请求失败，请稍后重试')),{status:response.status})
+  }
+  return data
+}
+async function perform(fn) { if(busy.value)return; busy.value=true; error.value=''; try {await fn()} catch(e){error.value=e.message} finally{busy.value=false} }
+async function loadIdentity() { user.value=await api('/auth/me'); if(user.value.role!=='teacher')throw new Error('出题工作台仅供教师使用，请使用教师账号登录'); await loadBanks() }
+async function login() { await perform(async()=>{ const data=await api('/auth/login',{method:'POST',body:new URLSearchParams({username:username.value,password:password.value})}); token.value=data.access_token;sessionStorage.setItem('chemai_token',token.value);password.value='';await loadIdentity() }) }
+async function logout() {if(!await askDiscard('当前有未保存的草稿，确认退出？'))return;token.value='';user.value=null;sessionStorage.removeItem('chemai_token');rows.value=[];form.value=blank();dirty.value=false;report.value=null;editId.value=null;draftToken.value=null;generated.value=false;error.value=''}
+async function loadBanks() { let offset=0, all=[]; while(true){const data=await api('/banks?limit=100&offset='+offset);all.push(...data.items);if(all.length>=data.total)break;offset+=100}banks.value=all;if(!form.value.bank_id&&all.length)form.value.bank_id=all[0].bank_id }
+async function refreshBanks(){try{await loadBanks()}catch(e){error.value=e.message}}
+async function createBank(){await perform(async()=>{if(!bankName.value.trim())throw new Error('请输入题库名称');const bank=await api('/banks',{method:'POST',body:JSON.stringify({name:bankName.value.trim()})});banks.value.push(bank);form.value.bank_id=bank.bank_id;bankName.value='';tell('题库已创建')})}
+function payload(){return {content:form.value.content,question_type:form.value.question_type,options:form.value.question_type==='choice'?form.value.options:null,answer:form.value.answer,analysis:form.value.analysis,difficulty:form.value.difficulty,knowledge_points:form.value.tags.split(/[,，、\n]/).map(x=>x.trim()).filter(Boolean)}}
+function valid(){const p=payload();if(!p.content.trim()||!p.answer.trim()||!p.knowledge_points.length)throw new Error('请填写题干、答案和至少一个知识点标签');if(p.question_type==='choice'&&p.options.some(x=>!x.trim()))throw new Error('请填写全部四个选项');return p}
+async function audit(){await perform(async()=>{const data=valid();const snapshot=JSON.stringify(data);const result=await api('/workbench/audit',{method:'POST',body:JSON.stringify(data)});if(snapshot!==JSON.stringify(payload()))throw new Error('题目已变更，请重新审核');report.value=result;reviewed.value=false})}
+async function save(){await perform(async()=>{
+  const p=valid()
+  if(!form.value.bank_id)throw new Error('请选择或创建目标题库')
+  if(!reviewed.value)throw new Error('请先审核题目并勾选教师复核确认')
+  let data
+  try { data=await api('/workbench/questions'+(editId.value?'/'+editId.value:''),{method:editId.value?'PUT':'POST',body:JSON.stringify({...p,bank_id:Number(form.value.bank_id),confirm_review:reviewed.value,draft_token:draftToken.value})}) }
+  catch(e){if(e.status===404){await loadBanks();form.value.bank_id=''}throw e}
+  editId.value=data.question_id;dirty.value=false;tell('题目已保存入库')
+})}
+async function generate(){await perform(async()=>{if(!topic.value.trim())throw new Error('请输入目标知识点');if(!await askDiscard('生成新题将替换当前未保存的草稿，是否继续？'))return;const data=await api('/workbench/generate',{method:'POST',body:JSON.stringify({knowledge_points:topic.value.split(/[,，、]/).map(x=>x.trim()).filter(Boolean),difficulty:aiDifficulty.value,question_type:aiType.value})});const bank=form.value.bank_id;form.value={...data.draft,options:data.draft.options||['','','',''],tags:data.draft.knowledge_points.join('，'),bank_id:bank};editId.value=null;draftToken.value=data.draft_token;generated.value=true;report.value=data.audit_report;reviewed.value=false;tell('草稿已生成，请审核修改后入库')})}
+async function reset(){if(busy.value)return false;if(!await askDiscard('放弃当前未保存的修改？'))return false;const bank=form.value.bank_id;form.value={...blank(),bank_id:bank};editId.value=null;draftToken.value=null;generated.value=false;report.value=null;reviewed.value=false;error.value='';dirty.value=false;preview.value=false;return true}
+async function newQuestion(){if(await reset()){tab.value='create';mode.value='manual'}}
+async function setMode(next){if(busy.value||next===mode.value)return;if(!await askDiscard('切换模式将放弃未保存的草稿，是否继续？'))return;dirty.value=false;await reset();mode.value=next}
+async function edit(row){if(busy.value)return;if(!await askDiscard('放弃当前未保存的修改并编辑此题？'))return;form.value={...row,options:row.options?.map(x=>x.text)||['','','',''],tags:row.knowledge_points.join('，'),bank_id:row.bank_id||''};editId.value=row.question_id;draftToken.value=null;generated.value=row.source==='ai';report.value=row.audit_report;reviewed.value=false;mode.value='manual';tab.value='create';dirty.value=false;preview.value=false}
+async function loadList(){const version=++listVersion;listBusy.value=true;error.value='';try {const params=new URLSearchParams({q:search.value,difficulty:filterDifficulty.value,source:filterSource.value,offset:page.value*20,limit:20});for(const [k,v]of [...params])if(v==='')params.delete(k);const data=await api('/workbench/questions?'+params);if(version===listVersion){rows.value=data.items;total.value=data.total}}catch(e){if(version===listVersion)error.value=e.message}finally{if(version===listVersion)listBusy.value=false}}
+async function remove(){await perform(async()=>{await api('/workbench/questions/'+deleteTarget.value.question_id,{method:'DELETE'});deleteTarget.value=null;if(rows.value.length===1&&page.value>0)page.value--;else await loadList();tell('题目已删除')})}
+watch(tab,next=>{history.pushState(null,'',next==='bank'?'/exam-banks':'/workbench')})
+window.addEventListener('popstate',()=>{tab.value=location.pathname==='/exam-banks'?'bank':'create'})
+watch([tab,page],()=>{if(tab.value==='history'&&user.value?.role==='teacher')loadList()})
+watch([search,filterDifficulty,filterSource],()=>{if(page.value)page.value=0;else if(tab.value==='history')loadList()})
+watch(()=>JSON.stringify(payload()),()=>{dirty.value=true;report.value=null;reviewed.value=false},{flush:'sync'})
+const canSave=computed(()=>reviewed.value&&report.value&&report.value.overall!=='blocked'&&!busy.value)
+function date(s){return new Date(s).toLocaleString('zh-CN',{hour12:false})}
+onMounted(async()=>{if(token.value)await perform(loadIdentity)})
+window.addEventListener('beforeunload',e=>{if(dirty.value){e.preventDefault();e.returnValue=''}})
+</script>
+
+<template>
+  <div v-if="!user || user.role!=='teacher'" class="login-shell">
+    <div class="login-brand"><div class="brand-mark">C<span>AI</span></div><p>CHEMAI · TEACHER STUDIO</p><h1>把教学灵感，<br>变成一道好题。</h1><p>从知识点到题目，从草稿到入库。<br>让每一次出题，都有据可循。</p><div class="molecule">H₂ + O₂ → H₂O</div></div>
+    <form class="login-card" @submit.prevent="login"><span class="eyebrow">教师工作空间</span><h2>登录 ChemAI</h2><p class="muted">使用已审核通过的教师账号进入出题工作台</p><label>账号<input v-model="username" autocomplete="username" required placeholder="请输入教师账号"></label><label>密码<input v-model="password" type="password" autocomplete="current-password" required placeholder="请输入密码"></label><p v-if="error" class="error" role="alert">{{error}}</p><button class="primary full" :disabled="busy">{{busy?'正在登录…':'登录并进入工作台 →'}}</button><button v-if="user" type="button" class="text-button" @click="logout">退出当前账号</button><p class="small muted">账号由学校管理员创建，暂不开放自助注册。</p></form>
+  </div>
+  <div v-else class="app-shell">
+    <aside class="sidebar"><a class="brand" href="/workbench"><span class="brand-mark">C<span>AI</span></span><span>ChemAI<small>智辅化学 · 教师端</small></span></a><div class="nav-caption">教学工作空间</div><button :class="['nav-item',{active:tab==='create'}]" @click="tab='create'"><span>✎</span> 出题工作台</button><button :class="['nav-item',{active:tab==='bank'}]" @click="tab='bank';page=0"><span>▤</span> 题库管理</button><button :class="['nav-item',{active:tab==='history'}]" @click="tab='history';page=0"><span>◷</span> 出题历史</button><div class="sidebar-note"><span class="atom">⚗</span><strong>学术严谨，灵感自由</strong><p>AI 提供草稿，教师把关质量。<br>每一道好题，都值得认真打磨。</p></div><div class="profile"><span class="avatar">师</span><span>{{user.username}}<small>教师账号</small></span><button class="logout" @click="logout" title="退出登录">退出</button></div></aside>
+    <div class="workspace"><header class="topbar"><span>ChemAI <span class="slash">/</span> 教学工作空间 <span class="slash">/</span> <strong>{{tab==='create'?'出题工作台':tab==='bank'?'题库管理':'出题历史'}}</strong></span><span class="session"><i></i> 教师专属空间</span></header>
+      <main><div class="page-heading"><div><span class="eyebrow">{{tab==='create'?'QUESTION STUDIO':tab==='bank'?'QUESTION LIBRARY':'AUTHORING HISTORY'}}</span><h1>{{tab==='create'?'出题工作台':tab==='bank'?'题库管理':'出题历史'}}<span class="heading-dot">.</span></h1><p class="muted">{{tab==='create'?'让知识成为问题，让问题启发思考。':tab==='bank'?'集中管理你的题目，随时检索、修改与完善。':'按创建时间回顾你入库的所有题目。'}}</p></div><button v-if="tab!=='create'" class="primary" @click="newQuestion">＋ 手动创建题目</button><span v-else class="private-label">仅自己可见 · 教师审核后入库</span></div>
+      <p v-if="error" class="error banner" role="alert">{{error}} <button class="text-button" @click="error=''">关闭</button></p>
+      <template v-if="tab==='create'">
+        <div class="studio-tabs"><button :class="{selected:mode==='ai'}" @click="setMode('ai')">✧ AI 辅助出题 <span>AI</span></button><button :class="{selected:mode==='manual'}" @click="setMode('manual')">✎ 手动录入</button><div>01 灵感与编辑 <b>→</b> 02 四维审核 <b>→</b> 03 确认入库</div></div>
+        <section v-if="mode==='ai'" class="ai-panel"><div class="ai-intro"><span class="ai-icon">✧</span><div><h2>从一个知识点开始</h2><p>描述你的教学目标，AI 为你生成可编辑的题目草稿。</p></div><span class="tag teal">教师主导 · AI 辅助</span></div><form @submit.prevent="generate"><div class="ai-controls"><label class="topic">目标知识点<input v-model="topic" placeholder="如：氧化还原反应，电子转移" required maxlength="500"></label><label>题型<select v-model="aiType"><option v-for="(name,key) in types" :value="key">{{name}}</option></select></label><label>难度<select v-model="aiDifficulty"><option v-for="key in ['easy','medium','hard']" :value="key">{{labels[key]}}</option></select></label><button class="ai-button" :disabled="busy">{{busy?'正在处理…':'✧ 生成题目草稿'}}</button></div><div class="suggestions"><span>试试这些知识点</span><button type="button" v-for="s in ['氧化还原反应','离子反应','盐类水解']" @click="topic=s">{{s}} ↗</button></div></form></section>
+        <div class="editor-layout"><section class="editor-card"><div class="card-heading"><div><span class="section-number">01</span><h2>{{editId?'编辑题目 #'+editId:generated?'AI 题目草稿':'题目编辑器'}}</h2><span v-if="generated" class="tag teal">AI 辅助</span></div><div><button class="text-button" @click="preview=!preview">{{preview?'返回编辑':'预览题目'}}</button><button class="text-button" :disabled="busy" @click="reset">新建 / 清空</button></div></div>
+          <div v-if="preview" class="question-preview"><div class="tag">{{types[form.question_type]}} · {{labels[form.difficulty]}}</div><div class="formula-text" v-html="render(form.content || '填写题干后，在这里预览题目。')"></div><div v-if="form.question_type==='choice'" class="preview-options"><p v-for="(option,i) in form.options"><b>{{'ABCD'[i]}}.</b> <span v-html="render(option)"></span></p></div><hr><p><b>正确答案：</b>{{form.answer}}</p><div class="formula-text" v-html="render(form.analysis)"></div></div>
+          <form v-else class="question-form" @submit.prevent="audit"><div class="field-row"><label>题目类型<select v-model="form.question_type"><option v-for="(name,key) in types" :value="key">{{name}}</option></select></label><label>难度等级<select v-model="form.difficulty"><option v-for="(name,key) in labels" :value="key">{{name}}</option></select></label></div><label>题干 <em>*</em><textarea v-model="form.content" rows="5" maxlength="20000" placeholder="输入完整题干，化学公式可使用 $H_2O$ 或 $\ce{H2O}$…" required></textarea><span class="field-hint">支持 LaTeX / mhchem 化学公式 · 点击右上角预览效果</span></label><div v-if="form.question_type==='choice'"><label class="field-title">选项 <em>*</em></label><label v-for="(_,i) in form.options" class="option-row"><span>{{'ABCD'[i]}}</span><input v-model="form.options[i]" :aria-label="'选项 '+ 'ABCD'[i]" :placeholder="'输入选项 '+ 'ABCD'[i]" required maxlength="3000"></label></div><label>正确答案 <em>*</em><select v-if="form.question_type==='choice'" v-model="form.answer"><option v-for="s in 'ABCD'" :value="s">{{s}}</option></select><textarea v-else v-model="form.answer" rows="2" required placeholder="填写正确答案"></textarea></label><label>题目解析<textarea v-model="form.analysis" rows="3" maxlength="20000" placeholder="写下解题思路、关键步骤及易错点…"></textarea></label><label>知识点标签 <em>*</em><input v-model="form.tags" required placeholder="输入知识点，以逗号分隔，如：氧化还原反应，电子转移" maxlength="2000"></label><button type="submit" class="secondary" :disabled="busy">{{busy?'正在处理…':'运行四维审核 →'}}</button></form>
+        </section>
+        <aside class="review-column"><section class="review-card"><div class="card-heading"><div><span class="section-number">02</span><h2>四维安全审核</h2></div><span :class="['tag',report?.overall||'neutral']">{{report?statuses[report.overall]:'待审核'}}</span></div><p class="muted small">每次修改后需重新审核，保存时服务端再次校验。</p><div class="audit-dimension" v-for="(name,key) in dimensions"><span :class="['audit-icon',report?.[key]?.status]">{{!report?'·':report[key].status==='passed'?'✓':report[key].status==='blocked'?'×':'!'}}</span><div><strong>{{name}}</strong><p>{{report?report[key].detail:'等待题目完成后审核'}}</p></div></div><div class="review-footnote">规则审核范围为题干和解析。干扰选项不作配平硬拦截，全部选项及答案仍需教师核对。离子电荷、复杂结构和深层化学语义需人工复核。</div></section>
+        <section class="save-card"><div class="card-heading"><div><span class="section-number">03</span><h2>确认并入库</h2></div></div><label>目标题库<select v-model="form.bank_id"><option disabled value="">请选择题库</option><option v-for="bank in banks" :value="bank.bank_id">{{bank.name}}</option></select></label><div class="new-bank"><input v-model="bankName" aria-label="新题库名称" placeholder="新题库名称" maxlength="200"><button class="secondary" :disabled="busy||!bankName.trim()" @click="createBank">创建</button></div><label class="check-row"><input v-model="reviewed" type="checkbox" :disabled="!report||report.overall==='blocked'"><span>我已核对题干、答案与解析，并完成人工复核。</span></label><button class="primary full" :disabled="!canSave" @click="save">{{busy?'正在处理…':editId?'保存修改':'确认入库 →'}}</button><p class="muted small">{{report?.overall==='blocked'?'请先修正被拦截的方程式。':'AI 生成不会自动入库，题目由你最终确认。'}}</p></section></aside></div>
+
+</template>
+      <BankManager v-else-if="tab==='bank'" :key="user.account_id" :api="api" @edit="edit" @updated="refreshBanks" /><template v-else><section class="library-card"><div class="filters"><input v-model="search" type="search" placeholder="搜索题干或知识点…" aria-label="搜索题目"><select v-model="filterDifficulty" aria-label="筛选难度"><option value="">全部难度</option><option v-for="(name,key) in labels" :value="key">{{name}}</option></select><select v-model="filterSource" aria-label="筛选来源"><option value="">全部来源</option><option value="manual">手动录入</option><option value="ai">AI 辅助</option></select><button class="secondary" @click="loadList">刷新</button></div><div class="library-meta">共 {{total}} 道题目 <span>{{tab==='history'?'按创建时间倒序':'你的个人教学资产'}}</span></div><div v-if="listBusy" class="empty" role="status">正在加载题目…</div><div v-else-if="!rows.length" class="empty"><span>⚗</span><h2>{{search||filterDifficulty||filterSource?'没有匹配的题目':'好题，从这里开始积累'}}</h2><p>可以调整筛选条件，或在出题工作台创建第一道题目。</p><button class="primary" @click="tab='create'">去出题 →</button></div><div v-else class="question-list"><article v-for="row in rows" :key="row.question_id"><div class="list-top"><span class="question-id">#{{String(row.question_id).padStart(4,'0')}}</span><span class="tag">{{types[row.question_type]}}</span><span class="tag">{{labels[row.difficulty]}}</span><span :class="['tag',row.audit_status]">{{statuses[row.audit_status]}}</span><time>{{date(row.created_at)}}</time></div><div class="formula-text list-stem" v-html="render(row.content)"></div><div class="list-bottom"><div><span v-for="kp in row.knowledge_points" class="knowledge-tag">{{kp}}</span><span class="muted small">{{row.source==='ai'?'✧ AI 辅助':'✎ 手动录入'}}</span></div><div><button class="text-button" @click="edit(row)">查看 / 编辑</button><button class="text-button danger" @click="deleteTarget=row">删除</button></div></div></article></div><div class="pagination"><span>第 {{page+1}} / {{Math.max(1,Math.ceil(total/20))}} 页</span><button class="secondary" :disabled="page===0||listBusy" @click="page--">上一页</button><button class="secondary" :disabled="(page+1)*20>=total||listBusy" @click="page++">下一页</button></div></section>
+</template>
+      <footer>ChemAI 智辅化学 <span>为每一道好题，注入一点催化剂。</span></footer></main></div>
+  </div>
+  <div v-if="notice" class="toast" role="status">✓ {{notice}}</div>
+  <div v-if="deleteTarget" class="modal-backdrop" @click.self="!busy&&(deleteTarget=null)"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-title"><h2 id="delete-title">删除这道题目？</h2><p>题目 #{{deleteTarget.question_id}} 删除后无法恢复。被考试或学习记录引用的题目不能删除。</p><div><button class="secondary" :disabled="busy" @click="deleteTarget=null">取消</button><button class="danger-button" :disabled="busy" @click="remove">确认删除</button></div><p v-if="error" class="error" role="alert">{{error}}</p></section></div>
+
+<div v-if="discardPrompt" class="modal-backdrop" @click.self="answerDiscard(false)" @keydown.esc="answerDiscard(false)"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="discard-title"><h2 id="discard-title">未保存的修改</h2><p>{{discardPrompt}}</p><div><button class="secondary" autofocus @click="answerDiscard(false)">保留草稿</button><button class="danger-button" @click="answerDiscard(true)">放弃并继续</button></div></section></div>
+</template>

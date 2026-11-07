@@ -1,8 +1,11 @@
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
@@ -25,6 +28,20 @@ def create_app(settings=None, engine=None):
     application.include_router(auth_router)
     from app.api import router as api_router
     application.include_router(api_router)
+    from app.workbench import router as workbench_router
+    application.include_router(workbench_router)
+    from app.banks import router as banks_router
+    application.include_router(banks_router, prefix="/api/banks")
+    application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)
+    frontend = Path(__file__).resolve().parent.parent / "chemai-frontend" / "dist"
+    @application.get("/exam-banks", include_in_schema=False)
+    @application.get("/workbench", include_in_schema=False)
+    def workbench_page():
+        if not (frontend / "index.html").is_file():
+            return JSONResponse({"detail": "请先在 chemai-frontend 执行 npm install 和 npm run build"}, status_code=503)
+        return FileResponse(frontend / "index.html")
+    if (frontend / "assets").is_dir():
+        application.mount("/assets", StaticFiles(directory=frontend / "assets"), name="frontend-assets")
     application.add_api_route("/", root, methods=["GET"])
 
     @application.exception_handler(RequestValidationError)

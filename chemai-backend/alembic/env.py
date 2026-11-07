@@ -32,8 +32,19 @@ if context.is_offline_mode():
 else:
     engine = make_engine(config.get_main_option("sqlalchemy.url") or database_url())
     with engine.connect() as connection:
-        context.configure(connection=connection, target_metadata=target_metadata,
-                          render_as_batch=True, compare_type=True, render_item=render_item)
-        with context.begin_transaction():
-            context.run_migrations()
+        # SQLite table replacement requires FK enforcement off *before* BEGIN.
+        # This connection belongs only to migrations; application engines stay ON.
+        raw = connection.connection.driver_connection
+        raw.execute("PRAGMA foreign_keys=OFF")
+        try:
+            context.configure(connection=connection, target_metadata=target_metadata,
+                              render_as_batch=True, compare_type=True, render_item=render_item,
+                              transactional_ddl=True)
+            with context.begin_transaction():
+                context.run_migrations()
+                if connection.exec_driver_sql("PRAGMA foreign_key_check").fetchall():
+                    raise RuntimeError("迁移外键检查失败，已回滚")
+        finally:
+            connection.rollback()
+            raw.execute("PRAGMA foreign_keys=ON")
     engine.dispose()

@@ -11,6 +11,8 @@ PUBLIC_ENDPOINTS = frozenset({
     ("GET", "/"), ("HEAD", "/"), ("POST", "/api/auth/login"),
     ("GET", "/docs"), ("GET", "/docs/oauth2-redirect"),
     ("GET", "/openapi.json"), ("GET", "/redoc"),
+    ("GET", "/workbench"),
+    ("GET", "/exam-banks"),
 })
 
 
@@ -22,7 +24,8 @@ class AuthMiddleware:
         if scope["type"] == "websocket":
             await send({"type": "websocket.close", "code": 1008})
             return
-        if scope["type"] != "http" or (scope["method"], scope["path"]) in PUBLIC_ENDPOINTS:
+        if (scope["type"] != "http" or (scope["method"], scope["path"]) in PUBLIC_ENDPOINTS
+                or (scope["method"] in {"GET", "HEAD"} and scope["path"].startswith("/assets/"))):
             await self.app(scope, receive, send)
             return
         try:
