@@ -1,0 +1,21 @@
+# Python environments and generated files.
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Local secrets and SQLite databases.
+.env
+**/.claude/settings.local.json
+*.db
+*.db-wal
+*.db-shm
+
+# Downloaded development tools, unpacked upstream source, and verification output.
+.tools/
+.gstack/
+
+# Original local skill installer archives.
+/OpenSpec-main.zip
+/gstack-main.zip
+/skills-main .zip
