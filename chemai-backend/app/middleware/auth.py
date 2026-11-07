@@ -1,0 +1,40 @@
+"""Fail-closed ASGI authentication; route dependencies enforce permissions."""
+
+from fastapi import HTTPException
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import JSONResponse
+
+from ..auth import authenticate_token, unauthorized
+
+# Exact method/path pairs only. Do not exempt the entire /api/auth prefix.
+PUBLIC_ENDPOINTS = frozenset({
+    ("GET", "/"), ("HEAD", "/"), ("POST", "/api/auth/login"),
+    ("GET", "/docs"), ("GET", "/docs/oauth2-redirect"),
+    ("GET", "/openapi.json"), ("GET", "/redoc"),
+})
+
+
+class AuthMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        if scope["type"] != "http" or (scope["method"], scope["path"]) in PUBLIC_ENDPOINTS:
+            await self.app(scope, receive, send)
+            return
+        try:
+            headers = [value for key, value in scope["headers"] if key.lower() == b"authorization"]
+            parts = headers[0].decode("latin-1").split() if len(headers) == 1 else []
+            if len(parts) != 2 or parts[0].lower() != "bearer" or len(parts[1]) > 8192:
+                raise unauthorized()
+            state = scope["app"].state
+            principal = await run_in_threadpool(authenticate_token, parts[1], state.auth_settings, state.session_factory)
+            scope.setdefault("state", {})["principal"] = principal
+        except HTTPException as exc:
+            response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)

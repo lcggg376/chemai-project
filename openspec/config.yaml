@@ -7,7 +7,7 @@ context: |
   Project: ChemAI, a chemistry adaptive learning platform for teachers, students, and parents.
   Stack: Python FastAPI backend, Vue3 frontend, SQLite database.
   Development happens through Codex conversations. Implement only the explicitly requested scope.
-  Backend entry point: chemai-backend/main.py. Frontend and database are not initialized yet.
+  Backend entry point: chemai-backend/main.py. SQLAlchemy models and Alembic migration 0001 exist. JWT authentication uses python-jose in app/auth.py; API middleware is app/middleware/auth.py. Frontend and full question authoring/answer grading workflows are not implemented yet.
   Preserve the existing product requirements and DESIGN.md. Explicit user instructions take precedence.
 
 # Per-artifact rules (optional)

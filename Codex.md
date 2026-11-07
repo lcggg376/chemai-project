@@ -17,14 +17,17 @@ ChemAI 是一个化学自适应学习平台，面向教师、学生和家长。
 
 ## 当前项目结构
 
-- `chemai-backend/`：Python 后端，包含 `.venv/` 虚拟环境、依赖清单和 FastAPI 入口 `main.py`。
+- `chemai-backend/`：Python 后端，包含 `.venv/` 虚拟环境、FastAPI 入口 `main.py`、`app/models.py` 数据模型、JSON Schema、Alembic 迁移与测试。
 - `DESIGN.md`：已有设计规范。
 - `PRD-智辅化学-Agent产品需求文档.md`：已有产品需求文档。
 
 ## 当前进度
 
 已初始化最小 FastAPI 骨架，根路径返回 `{"message": "ChemAI API is running"}`。
-前端和数据库尚未初始化。
+已实现 18 个 SQLAlchemy 模型，覆盖组织、三角色账户档案、题库、试卷、学生多次考试作答、诊断报告、错题与复习、亲子绑定；默认 SQLite 库 `chemai-backend/data/chemai.db` 已迁移至 `0001`。
+已实现 python-jose JWT 登录、Argon2 密码哈希、教师／学生／家长角色与对象级权限，认证逻辑位于 `app/auth.py`，默认保护 API 的中间件位于 `app/middleware/auth.py`。
+提供本地账号初始化命令、教师题库与考试基础信息管理、任教班级名单及可见学生学情摘要。前端、完整组卷／作答批改流程尚未实现，学生作答提供权限与本人考试记录守卫供后续接入。
+启动服务前必须配置 `JWT_SECRET_KEY`（至少 32 字节）；无默认账号密码。后端测试、初始化和启动步骤见 `chemai-backend/README.md`。
 Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.env`、SQLite 数据库和本地工具安装文件。
 已执行 `openspec init --tools codex` 初始化并刷新规格体系。
 
