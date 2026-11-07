@@ -60,8 +60,10 @@ async function setMode(next){if(busy.value||next===mode.value)return;if(!await a
 async function edit(row){if(busy.value)return;if(!await askDiscard('放弃当前未保存的修改并编辑此题？'))return;form.value={...row,options:row.options?.map(x=>x.text)||['','','',''],tags:row.knowledge_points.join('，'),bank_id:row.bank_id||''};editId.value=row.question_id;draftToken.value=null;generated.value=row.source==='ai';report.value=row.audit_report;reviewed.value=false;mode.value='manual';tab.value='create';dirty.value=false;preview.value=false}
 async function loadList(){const version=++listVersion;listBusy.value=true;error.value='';try {const params=new URLSearchParams({q:search.value,difficulty:filterDifficulty.value,source:filterSource.value,offset:page.value*20,limit:20});for(const [k,v]of [...params])if(v==='')params.delete(k);const data=await api('/workbench/questions?'+params);if(version===listVersion){rows.value=data.items;total.value=data.total}}catch(e){if(version===listVersion)error.value=e.message}finally{if(version===listVersion)listBusy.value=false}}
 async function remove(){await perform(async()=>{await api('/workbench/questions/'+deleteTarget.value.question_id,{method:'DELETE'});deleteTarget.value=null;if(rows.value.length===1&&page.value>0)page.value--;else await loadList();tell('题目已删除')})}
-watch(tab,next=>{history.pushState(null,'',next==='bank'?'/exam-banks':'/workbench')})
-window.addEventListener('popstate',()=>{tab.value=location.pathname==='/exam-banks'?'bank':'create'})
+let restoringHistory=false
+history.replaceState({...history.state,tab:tab.value},'',location.pathname)
+watch(tab,next=>{if(!restoringHistory)history.pushState({tab:next},'',next==='bank'?'/exam-banks':'/workbench')},{flush:'sync'})
+window.addEventListener('popstate',event=>{restoringHistory=true;try{tab.value=location.pathname==='/exam-banks'?'bank':event.state?.tab==='history'?'history':'create'}finally{restoringHistory=false}})
 watch([tab,page],()=>{if(tab.value==='history'&&user.value?.role==='teacher')loadList()})
 watch([search,filterDifficulty,filterSource],()=>{if(page.value)page.value=0;else if(tab.value==='history')loadList()})
 watch(()=>JSON.stringify(payload()),()=>{dirty.value=true;report.value=null;reviewed.value=false},{flush:'sync'})
