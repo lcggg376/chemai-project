@@ -29,7 +29,7 @@ async function loadCohort(){
 }
 async function loadReport(){
  clearPoll();const id=++version,selected=recordId.value
- if(!selected){report.value=null;return}
+ if(!selected){report.value=null;loading.value=false;return}
  loading.value=true;error.value=''
  try{const data=await props.api('/diagnosis/records/'+selected+'/report');if(disposed||id!==version||selected!==recordId.value)return;report.value=data
  if(['pending','running'].includes(data.job?.state))timer=setTimeout(loadReport,1500)
@@ -38,14 +38,15 @@ async function loadReport(){
  finally{if(id===version)loading.value=false}
 }
 async function loadRecords(){
- const selected=paperId.value,id=++catalogVersion;++version;++cohortVersion;clearPoll();recordId.value='';report.value=null;records.value=[];cohort.value=null;error.value=''
+ const selected=paperId.value,id=++catalogVersion;++version;++cohortVersion;clearPoll();recordId.value='';report.value=null;records.value=[];cohort.value=null;loading.value=false;error.value=''
+ if(isTeacher.value&&(!classId.value||!selected))return
  try{const all=[];let offset=0;while(true){const d=await props.api('/diagnosis/records?limit=100&offset='+offset+(selected?'&paper_id='+selected:''));all.push(...d.items);if(all.length>=d.total)break;offset+=100}
  if(disposed||id!==catalogVersion)return;records.value=all;recordId.value=all[0]?.record_id||''
  await loadCohort()
  }catch(e){if(id===catalogVersion&&!disposed)error.value=e.message}
 }
 async function loadPapers(){
- const selected=classId.value,id=++catalogVersion;++version;++cohortVersion;clearPoll();papers.value=[];paperId.value='';records.value=[];report.value=null;cohort.value=null;error.value=''
+ const selected=classId.value,id=++catalogVersion;++version;++cohortVersion;clearPoll();papers.value=[];paperId.value='';recordId.value='';records.value=[];report.value=null;cohort.value=null;loading.value=false;error.value=''
  if(!selected)return
  try{const all=[];let offset=0;while(true){const d=await props.api('/diagnosis/exams?class_id='+selected+'&limit=100&offset='+offset);all.push(...d.items);if(all.length>=d.total)break;offset+=100}
  if(id===catalogVersion&&!disposed){papers.value=all;paperId.value=all[0]?.paper_id||''}}
@@ -83,7 +84,7 @@ onUnmounted(()=>{disposed=true;version++;catalogVersion++;cohortVersion++;clearP
   <section v-if="current&&!current.completed_at&&!report?.completed_at" class="diagnosis-card">
    <h2>考试记录尚未完成</h2><p>完成登记只适用于服务器已保存完整判分的记录，不会提交或更改分数。</p><button class="primary" :disabled="busy" @click="complete">完成考试并自动分析</button>
   </section>
-  <div v-if="!recordId&&!loading" class="empty"><h2>暂无可诊断的作答记录</h2><p>请先完成考试及判分；此页面不会生成演示成绩。</p></div>
+  <div v-if="!recordId&&!loading" class="empty"><template v-if="isTeacher&&(!classId||!paperId)"><h2>请先选择班级和考试</h2><p>选择后查看对应学生的诊断报告。</p></template><template v-else><h2>暂无可诊断的作答记录</h2><p>请先完成考试及判分；此页面不会生成演示成绩。</p></template></div>
   <p v-if="loading" role="status">正在读取报告…</p>
   <template v-if="report">
    <section class="diagnosis-card diagnosis-status">
