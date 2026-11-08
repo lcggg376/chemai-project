@@ -62,7 +62,13 @@ async function finish(){if(!window.confirm('结束本次练习？已提交答案
 function canLeave(){return !dirty.value||window.confirm('答案尚未同步，确认放弃未同步内容并离开？')}
 async function back(){if(!canLeave())return;dirty.value=false;current.value=null;sessionStorage.removeItem('chemai_practice_'+props.user.account_id);await act(load)}
 async function refresh(){await act(async()=>{if(current.value){update(await request('/sessions/'+current.value.session_id));await loadMastery()}else await load()})}
-async function makePreview(){await act(async()=>{preview.value=await request('/assignments/preview','POST',{...config(),student_ids:selectedStudents.value,request_key:publicationKey})})}
+async function makePreview(){await act(async()=>{
+ const key=publicationKey
+ const data=await request('/assignments/preview','POST',{...config(),student_ids:selectedStudents.value,request_key:key})
+ if(!live)return
+ if(publicationKey===key)preview.value=data
+ else notice.value='布置参数已变化，请重新预览后确认发布。'
+})}
 async function publish(){await act(async()=>{await request('/assignments','POST',{...config(),student_ids:selectedStudents.value,request_key:publicationKey});publicationKey=key();preview.value=null;notice.value='练习已发布，学生开始后分别生成个性化题目。';await load()})}
 async function review(i){await act(async()=>{
  update(await request('/answers/'+i.answer_id+'/review','PUT',{score:Number(scores.value[i.answer_id]),reason:reasons.value[i.answer_id]||'',feedback:feedback.value[i.answer_id]||'',expected_revision:i.revision}));await loadMastery()
