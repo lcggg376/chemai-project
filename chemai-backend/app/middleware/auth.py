@@ -1,6 +1,7 @@
 """Fail-closed ASGI authentication; route dependencies enforce permissions."""
 
 from fastapi import HTTPException
+import re
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
@@ -16,6 +17,7 @@ PUBLIC_ENDPOINTS = frozenset({
     ("GET", "/diagnosis"),
     ("GET", "/practice"),
     ("GET", "/practice/manage"),
+    ("GET", "/wrong"), ("GET", "/review"),
 })
 
 
@@ -28,6 +30,7 @@ class AuthMiddleware:
             await send({"type": "websocket.close", "code": 1008})
             return
         if (scope["type"] != "http" or (scope["method"], scope["path"]) in PUBLIC_ENDPOINTS
+                or (scope['method']=='GET' and re.fullmatch(r'/wrong/training/[1-9][0-9]*',scope['path']))
                 or (scope["method"] in {"GET", "HEAD"} and scope["path"].startswith("/assets/"))):
             await self.app(scope, receive, send)
             return

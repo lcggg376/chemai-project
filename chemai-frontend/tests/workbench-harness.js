@@ -28,8 +28,8 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench',rol
   let code=compileScript(descriptor,{id:'qa',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
   code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,names)=>`const {${names.replace(/\s+as\s+/g,':')}}=Vue`)
     .replace(/import[^\n]+from[^\n]+/g,'').replace(/import\s+['"][^'"\n]+['"]/g,'').replace('export default','return')
-  const component=new Function('Vue','render','BankManager','DiagnosisWorkbench','PracticeWorkbench','sessionStorage','location','history','window','fetch',code)(
-    {...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},{render:()=>Vue.h('div',{class:'practice-stub'})},sessionStorage,location,history,window,fetch)
+  const component=new Function('Vue','render','BankManager','DiagnosisWorkbench','PracticeWorkbench','ReviewWorkbench','sessionStorage','location','history','window','fetch',code)(
+    {...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},{render:()=>Vue.h('div',{class:'practice-stub'})},{render:()=>Vue.h('div',{class:'review-stub'})},sessionStorage,location,history,window,fetch)
   const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
   const detach=el=>{if(el.parent){const siblings=el.parent.children;siblings.splice(siblings.indexOf(el),1);el.parent=null}}
   const renderer=Vue.createRenderer({

@@ -523,6 +523,11 @@ class ReviewPlan(TimestampMixin, Base):
     consecutive_correct: Mapped[int] = mapped_column(default=0)
     consecutive_errors: Mapped[int] = mapped_column(default=0)
     history: Mapped[list] = mapped_column(SchemaJSON(list[ReviewEntry]), default=list)
+    revision: Mapped[int] = mapped_column(default=0)
+    cycle: Mapped[int] = mapped_column(default=0)
+    mastery_source: Mapped[str | None] = mapped_column(String(30))
+    mastery_source_id: Mapped[str | None] = mapped_column(String(100))
+    baseline: Mapped[dict] = mapped_column(JSON, default=dict)
     wrong_entry: Mapped[WrongBook] = relationship(back_populates="review_plan")
 
 
@@ -581,3 +586,4 @@ def validate_domain(session, flush_context, instances):
 
 # Register the independent practice domain for migrations and metadata.
 from . import practice_models  # noqa: E402,F401
+from . import review_models  # noqa: E402,F401

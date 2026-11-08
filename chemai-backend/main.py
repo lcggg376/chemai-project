@@ -47,6 +47,8 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     application.include_router(diagnosis_router)
     from app.practice_api import router as practice_router
     application.include_router(practice_router)
+    from app.review_api import router as review_router
+    application.include_router(review_router)
     from app.banks import router as banks_router
     application.include_router(banks_router, prefix="/api/banks")
     application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)
@@ -54,6 +56,9 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     @application.get("/exam-banks", include_in_schema=False)
     @application.get("/practice", include_in_schema=False)
     @application.get("/practice/manage", include_in_schema=False)
+    @application.get("/review", include_in_schema=False)
+    @application.get("/wrong", include_in_schema=False)
+    @application.get("/wrong/training/{session_id:int}", include_in_schema=False)
     @application.get("/diagnosis", include_in_schema=False)
     @application.get("/workbench", include_in_schema=False)
     def workbench_page():

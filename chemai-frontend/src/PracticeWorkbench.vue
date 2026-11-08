@@ -1,7 +1,8 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { render } from './formula.js'
-const props = defineProps({api:Function,user:Object})
+const props = defineProps({api:Function,user:Object,initialSessionId:Number,embedded:Boolean})
+const emit = defineEmits(['close','updated'])
 const busy=ref(false),error=ref(''),notice=ref(''),contexts=ref({teachers:[],students:[]})
 const assignments=ref([]),assignmentPage=ref(0),assignmentTotal=ref(0),history=ref([]),historyTotal=ref(0),page=ref(0),filter=ref(''),studentFilter=ref(''),classFilter=ref(''),reviewOnly=ref(false)
 const teacherId=ref(''),topics=ref(''),types=ref(['choice']),count=ref(10),selectedStudents=ref([]),preview=ref(null)
@@ -24,6 +25,7 @@ function update(data){
  const oldId=item.value?.item_id
  const advance=!!current.value&&data.items.length>current.value.items.length&&position.value===current.value.items.length-1
  current.value=data
+ emit('updated',data)
  const found=data.items.findIndex(i=>i.item_id===oldId)
  position.value=advance?data.items.length-1:found>=0?found:Math.max(0,data.items.length-1)
  if(!dirty.value)loadText()
@@ -60,7 +62,7 @@ async function finish(){if(!window.confirm('结束本次练习？已提交答案
  update(await request('/sessions/'+current.value.session_id+'/finish','POST',{expected_revision:current.value.revision}));dirty.value=false;loadText();await load();await loadMastery()
 })}
 function canLeave(){return !dirty.value||window.confirm('答案尚未同步，确认放弃未同步内容并离开？')}
-async function back(){if(!canLeave())return;dirty.value=false;current.value=null;sessionStorage.removeItem('chemai_practice_'+props.user.account_id);await act(load)}
+async function back(){if(!canLeave())return;dirty.value=false;current.value=null;sessionStorage.removeItem('chemai_practice_'+props.user.account_id);if(props.embedded){emit('close');return}await act(load)}
 async function refresh(){await act(async()=>{if(current.value){update(await request('/sessions/'+current.value.session_id));await loadMastery()}else await load()})}
 async function makePreview(){await act(async()=>{
  const key=publicationKey
@@ -73,6 +75,7 @@ async function publish(){await act(async()=>{await request('/assignments','POST'
 async function review(i){await act(async()=>{
  update(await request('/answers/'+i.answer_id+'/review','PUT',{score:Number(scores.value[i.answer_id]),reason:reasons.value[i.answer_id]||'',feedback:feedback.value[i.answer_id]||'',expected_revision:i.revision}));await loadMastery()
 })}
+async function reject(j){await act(async()=>update(await request('/jobs/'+j.job_id+'/reject','POST',{confirm:false,reason:approvalReasons.value[j.job_id]||''})))}
 async function approve(j){await act(async()=>update(await request('/jobs/'+j.job_id+'/approve','POST',{confirm:true,reason:approvalReasons.value[j.job_id]||''})))}
 async function retry(j){await act(async()=>update(await request('/jobs/'+j.job_id+'/retry','POST')))}
 function navigation(e){if(!canLeave())e.preventDefault()}
@@ -88,8 +91,8 @@ onMounted(async()=>{
   const prefill=new URLSearchParams(location.search);topics.value=prefill.get('kp')||''
   if(prefill.get('student_id'))selectedStudents.value=[Number(prefill.get('student_id'))]
   await load()
-  const saved=sessionStorage.getItem('chemai_practice_'+props.user.account_id)
-  if(saved)try{await open(await request('/sessions/'+saved))}catch{sessionStorage.removeItem('chemai_practice_'+props.user.account_id)}
+  const saved=props.initialSessionId||sessionStorage.getItem('chemai_practice_'+props.user.account_id)
+  if(saved)try{await open(await request('/sessions/'+saved))}catch(e){sessionStorage.removeItem('chemai_practice_'+props.user.account_id);if(props.initialSessionId)throw e}
  })
  timer=setInterval(async()=>{
   if(!live||busy.value||!current.value||dirty.value)return
@@ -107,7 +110,7 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
  <p v-if="error" class="error" role="alert">{{error}} <button class="text-button" :disabled="busy" @click="refresh">刷新状态</button></p>
  <p v-if="notice" class="practice-note" role="status">{{notice}}</p>
  <div class="practice-toolbar"><button v-if="current" class="secondary" :disabled="busy" @click="back">← 练习列表</button><span v-if="current" class="tag">{{states[current.state]}}</span><button class="text-button" :disabled="busy" @click="refresh">刷新</button></div>
- <template v-if="!current">
+ <template v-if="!current&&!embedded">
   <section class="practice-card">
    <h2>{{isTeacher?'布置个性化练习':'开始一次针对性练习'}}</h2>
    <p class="muted">优先巩固薄弱知识点。系统按最近30次已确认作答调整难度，无历史时从中等起步。</p>
@@ -124,15 +127,15 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
    <div v-if="preview" class="practice-preview"><h3>发布前确认</h3><p>{{preview.config.knowledge_points.join('、')}} · 目标{{preview.config.target_count}}题</p><p v-for="s in preview.students" :key="s.student_id">学生{{s.student_id}} · {{labels[s.parameters.base_zpd]}}ZPD → {{labels[s.parameters.difficulty]}} · {{s.parameters.strategy}} · 可兜底{{s.candidate_count}}题</p><button class="primary" :disabled="busy" @click="publish">确认发布给 {{preview.students.length}} 名学生</button></div>
   </section>
   <section class="practice-card"><h2>{{isTeacher?'已发布练习':'教师布置的练习'}}</h2><p v-if="!assignments.length" class="muted">暂无练习任务</p><article v-for="a in assignments" :key="a.assignment_id" class="practice-list-row"><div><strong>#{{a.assignment_id}} · {{a.config.knowledge_points.join('、')}}</strong><p class="small muted">目标{{a.config.target_count}}题 · {{a.students.length}}名学生</p></div><button v-if="!isTeacher" class="secondary" :disabled="busy" @click="startAssignment(a.assignment_id)">{{a.students[0]?.progress?'查看 / 继续':'开始'}}</button><div v-else><p v-for="s in a.students" :key="s.student_id">{{s.name}}：{{s.progress?states[s.progress.state]:'待开始'}} {{s.progress?s.progress.submitted_count+'题已提交':''}}</p></div></article><div class="practice-toolbar"><span>共{{assignmentTotal}}次布置 · 第{{assignmentPage+1}}页</span><button class="secondary" :disabled="assignmentPage===0||busy" @click="assignmentPage--">上一页布置</button><button class="secondary" :disabled="(assignmentPage+1)*20>=assignmentTotal||busy" @click="assignmentPage++">下一页布置</button></div></section>
-  <section class="practice-card"><h2>{{isTeacher?'学生练习与待复核':'我的练习记录'}}</h2><label v-if="isTeacher" class="practice-check"><input type="checkbox" v-model="reviewOnly">只看待复核（含新题审核）</label><div class="practice-row"><label>状态<select v-model="filter"><option value="">全部状态</option><option v-for="s in ['active','awaiting_review','completed','ended_empty']" :key="s" :value="s">{{states[s]}}</option></select></label><label v-if="isTeacher">班级<select v-model="classFilter"><option value="">全部班级</option><option v-for="id in classIds" :key="id" :value="id">班级{{id}}</option></select></label><label v-if="isTeacher">学生<select v-model="studentFilter"><option value="">全部学生</option><option v-for="s in contexts.students" :key="s.student_id" :value="s.student_id">{{s.name}}</option></select></label></div><p v-if="!history.length" class="muted">暂无匹配的练习记录</p><article class="practice-list-row" v-for="s in history" :key="s.session_id"><div><strong>#{{s.session_id}} · {{s.config.knowledge_points.join('、')}}</strong><p class="small muted">{{states[s.state]}} · 已提交{{s.submitted_count}} / {{s.target_count}}题 · 已确认{{s.confirmed_count}}题 · 正式{{s.score}} / {{s.max_score}}分</p></div><button class="secondary" :disabled="busy" @click="act(()=>open(s))">{{isTeacher?'查看 / 复核':'查看 / 继续'}}</button></article><div class="practice-toolbar"><span>共{{historyTotal}}次 · 第{{page+1}}页</span><button class="secondary" :disabled="page===0||busy" @click="page--">上一页</button><button class="secondary" :disabled="(page+1)*20>=historyTotal||busy" @click="page++">下一页</button></div></section>
+  <section class="practice-card"><h2>{{isTeacher?'学生练习与待复核':'我的练习记录'}}</h2><label v-if="isTeacher" class="practice-check"><input type="checkbox" v-model="reviewOnly">只看待复核（含新题审核）</label><div class="practice-row"><label>状态<select v-model="filter"><option value="">全部状态</option><option v-for="s in ['active','awaiting_review','completed','ended_empty']" :key="s" :value="s">{{states[s]}}</option></select></label><label v-if="isTeacher">班级<select v-model="classFilter"><option value="">全部班级</option><option v-for="id in classIds" :key="id" :value="id">班级{{id}}</option></select></label><label v-if="isTeacher">学生<select v-model="studentFilter"><option value="">全部学生</option><option v-for="s in contexts.students" :key="s.student_id" :value="s.student_id">{{s.name}}</option></select></label></div><p v-if="!history.length" class="muted">暂无匹配的练习记录</p><article class="practice-list-row" v-for="s in history" :key="s.session_id"><div><strong>#{{s.session_id}} · {{s.mode==='review'?'间隔复习':s.mode==='reinforcement'?'变式强化':'自适应练习'}} · {{s.config.knowledge_points.join('、')}}</strong><p class="small muted">{{states[s.state]}} · 已提交{{s.submitted_count}} / {{s.target_count}}题 · 已确认{{s.confirmed_count}}题 · 正式{{s.score}} / {{s.max_score}}分</p></div><button class="secondary" :disabled="busy" @click="act(()=>open(s))">{{isTeacher?'查看 / 复核':'查看 / 继续'}}</button></article><div class="practice-toolbar"><span>共{{historyTotal}}次 · 第{{page+1}}页</span><button class="secondary" :disabled="page===0||busy" @click="page--">上一页</button><button class="secondary" :disabled="(page+1)*20>=historyTotal||busy" @click="page++">下一页</button></div></section>
  </template>
- <template v-else>
-  <div class="practice-summary"><div><small>已提交</small><strong>{{current.submitted_count}} / {{current.target_count}}</strong></div><div><small>正式得分 · 已确认{{current.confirmed_count}}题</small><strong>{{current.score}} / {{current.max_score}}</strong></div><div><small>待复核</small><strong>{{current.submitted_count-current.confirmed_count}}题</strong></div></div>
+ <template v-else-if="current">
+  <p v-if="current.review_result?.is_mastered" class="practice-note" role="status">本轮已掌握，错题已移至已掌握历史。<span v-if="current.review_result.mastery_source==='training'">3道变式全部正式答对，强化训练达标。</span></p><p v-else-if="current.mode==='review'&&current.confirmed_count" class="practice-note">连续正确 {{current.review_result?.consecutive_correct}} / 3 · 下次复习：{{new Date(current.review_result?.next_review_at).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai'})}}</p><div class="practice-summary"><div><small>已提交</small><strong>{{current.submitted_count}} / {{current.target_count}}</strong></div><div><small>正式得分 · 已确认{{current.confirmed_count}}题</small><strong>{{current.score}} / {{current.max_score}}</strong></div><div><small>待复核</small><strong>{{current.submitted_count-current.confirmed_count}}题</strong></div></div>
   <p v-if="current.state==='awaiting_review'" class="practice-note">已结束作答，等待教师复核。未确认题目不视为错误，正式报告将在复核后更新。</p>
   <p v-if="current.ended_reason==='student_finished'" class="muted">本次提前结束，未提交题目不计分。</p>
   <section v-if="item" class="practice-card practice-question">
    <div class="practice-toolbar"><span class="eyebrow">第{{position+1}}题 / 已出{{current.items.length}}题</span><span v-if="item.question" class="tag">{{typeNames[item.question.question_type]}} · {{labels[item.question.difficulty]}}</span></div>
-   <p class="small muted">{{item.reason.knowledge_point}} · {{item.reason.strategy}} · {{item.reason.sample_count?('最近'+item.reason.sample_count+'题正确率 '+Math.round(item.reason.accuracy*100)+'%'):'暂无历史，以中等ZPD冷启动'}}{{item.reason.fallback?' · 题量不足，已用邻近难度补位':''}}</p>
+   <p class="small muted">{{item.reason.knowledge_point}} · {{item.reason.strategy}} <template v-if="!current.mode||current.mode==='adaptive'">· {{item.reason.sample_count?('最近'+item.reason.sample_count+'题正确率 '+Math.round(item.reason.accuracy*100)+'%'):'暂无历史，以中等ZPD冷启动'}}{{item.reason.fallback?' · 题量不足，已用邻近难度补位':''}}</template></p>
    <p v-if="item.restricted" class="practice-note">本题已撤回或不可用，内容限制展示。未提交时可获取替代题。</p>
    <template v-if="item.question">
     <div class="formula-text practice-stem" v-html="render(item.question.content)"></div>
@@ -146,7 +149,7 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
    <div class="practice-toolbar"><button class="secondary" :disabled="position===0||busy" @click="move(-1)">上一题</button><button v-if="position<current.items.length-1" class="secondary" :disabled="busy" @click="move(1)">查看下一题</button><button v-else-if="!isTeacher&&current.state==='active'&&(item.submitted||item.restricted)" class="primary" :disabled="busy||hasWork" @click="next">获取下一题 →</button></div>
   </section>
   <section v-if="!item" class="practice-card"><h2>{{hasWork?'正在准备你的题目…':'等待合规题目'}}</h2><p class="muted">生成结果需通过化学审核。需要人工复核时会出现在负责教师队列。</p><button v-if="!isTeacher&&current.state==='active'&&!current.jobs.length" class="primary" :disabled="busy" @click="next">准备第一题</button></section>
-  <section v-for="j in current.jobs.filter(j=>['pending','running','failed','manual_required','awaiting_review'].includes(j.state))" :key="j.job_id" class="practice-card"><p role="status">{{j.kind==='generate'?'出题':'批改'}}：{{states[j.state]}} {{j.error}}</p><button v-if="['failed','manual_required'].includes(j.state)&&(j.kind==='generate'||isTeacher)" class="secondary" :disabled="busy" @click="retry(j)">重试</button><div v-if="isTeacher&&j.kind==='generate'&&j.result?.draft"><h3>新题审核</h3><div v-html="render(j.result.draft.content)"></div><p v-for="(o,n) in j.result.draft.options||[]" :key="n">{{'ABCD'[n]}}. {{o}}</p><p>答案：{{j.result.draft.answer}}</p><div v-html="render(j.result.draft.analysis)"></div><p v-for="(v,k) in j.result.audit_report" :key="k">{{typeof v==='object'?v.detail:''}}</p><label>人工核对说明<input v-model="approvalReasons[j.job_id]" maxlength="2000"></label><button class="primary" :disabled="busy||!approvalReasons[j.job_id]" @click="approve(j)">确认已复核题干、答案和解析并交付</button></div></section>
+  <section v-for="j in current.jobs.filter(j=>['pending','running','failed','manual_required','awaiting_review'].includes(j.state))" :key="j.job_id" class="practice-card"><p role="status">{{j.kind==='generate'?'出题':'批改'}}：{{states[j.state]}} {{j.error}}</p><button v-if="['failed','manual_required'].includes(j.state)&&(j.kind==='generate'||isTeacher)" class="secondary" :disabled="busy" @click="retry(j)">重试</button><div v-if="isTeacher&&j.kind==='generate'&&j.result?.draft"><h3>新题审核</h3><div v-html="render(j.result.draft.content)"></div><p v-for="(o,n) in j.result.draft.options||[]" :key="n">{{'ABCD'[n]}}. {{o}}</p><p>答案：{{j.result.draft.answer}}</p><div v-html="render(j.result.draft.analysis)"></div><p v-for="(v,k) in j.result.audit_report" :key="k">{{typeof v==='object'?v.detail:''}}</p><label>人工核对说明<input v-model="approvalReasons[j.job_id]" maxlength="2000"></label><button class="primary" :disabled="busy||!approvalReasons[j.job_id]" @click="approve(j)">确认已复核题干、答案和解析并交付</button><button class="secondary" :disabled="busy||!approvalReasons[j.job_id]" @click="reject(j)">拒绝草稿，重新生成</button></div></section>
   <button v-if="!isTeacher&&current.state==='active'" class="text-button" :disabled="busy" @click="finish">结束本次练习</button>
   <section v-if="mastery?.knowledge_points.length" class="practice-card"><h2>知识掌握记录</h2><p v-for="kp in mastery.knowledge_points" :key="kp.name">{{kp.name}} · {{Math.round(kp.mastery*100)}}% · {{kp.correct_count}} / {{kp.sample_count}}题已确认</p><p v-if="mastery.improvement">最近两次练习正确率变化：{{(mastery.improvement.improvement_rate*100).toFixed(1)}}个百分点（题量、难度可能不同，仅供参考）</p><p v-else class="small muted">完成两次练习后可查看正确率变化。</p></section>
  </template>

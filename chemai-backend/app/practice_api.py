@@ -324,6 +324,10 @@ def finish(session_id: PositiveID, data: Version, db: DB, user: User):
                 PracticeJob.kind == 'generate', PracticeJob.state.in_(['pending', 'running', 'awaiting_review']))):
                 job.state = 'cancelled'
             engine.settle(db, obj)
+            if obj.mode=='review' and obj.state=='ended_empty':
+                from .review_models import ReviewLink
+                link=db.scalar(select(ReviewLink).where(ReviewLink.session_id==session_id))
+                if link:link.active=False
     return view(db, obj, user)
 
 
@@ -385,6 +389,9 @@ def approve(job_id: PositiveID, data: Approve, db: DB, user: User):
         if job.kind != 'generate' or job.state != 'awaiting_review' or not data.confirm or obj.state != 'active':
             raise HTTPException(409, '草稿无法确认')
         raw = job.result['draft']
+        if obj.mode == 'reinforcement':
+            from .services.wrong_question_training import parameters, validate_variant
+            validate_variant(engine.QuestionData.model_validate(raw), parameters(db,obj))
         report = engine.run_audit(raw['content'], raw['analysis'])
         if report['overall'] == 'blocked':
             raise HTTPException(422, '题目存在审核硬错误')
@@ -394,6 +401,23 @@ def approve(job_id: PositiveID, data: Approve, db: DB, user: User):
         db.add(PracticeReviewEvent(session_id=obj.session_id, teacher_id=user.profile_id,
             detail={'job_id': job_id, 'action': 'approve_generated', 'reason': data.reason}))
     return view(db, obj, user)
+
+
+@router.post('/jobs/{job_id}/reject')
+def reject_generated(job_id: PositiveID, data: Approve, db: DB, user: User):
+    engine.role(user, 'teacher')
+    with engine.transaction(db):
+        job = db.get(PracticeJob, job_id)
+        if not job:
+            raise HTTPException(404, '任务不存在')
+        obj = engine.guard(db,user,job.session_id)
+        if job.kind != 'generate' or job.state != 'awaiting_review' or data.confirm:
+            raise HTTPException(409,'草稿无法拒绝')
+        job.state,job.error='manual_required','教师已拒绝草稿，可重新生成'
+        job.result=None
+        db.add(PracticeReviewEvent(session_id=obj.session_id,teacher_id=user.profile_id,
+            detail={'job_id':job_id,'action':'reject_generated','reason':data.reason}))
+    return view(db,obj,user)
 
 
 @router.post('/jobs/{job_id}/retry')

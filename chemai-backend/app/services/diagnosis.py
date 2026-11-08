@@ -262,6 +262,8 @@ def enqueue(session, record):
         session.add(job);session.flush()
         session.add(DiagnosisEvent(student_id=record.student_id,teacher_id=record.paper.teacher_id,kind='exam_completed',detail={'job_id':job.job_id,'record_id':record.record_id}))
     record.completed_at=record.completed_at or utcnow()
+    from .spaced_review import sync_exam
+    sync_exam(session,record)
     return job
 
 

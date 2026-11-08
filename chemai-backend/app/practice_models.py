@@ -27,7 +27,8 @@ class PracticeRecipient(Base):
 class PracticeSession(Base):
     __tablename__ = 'practice_sessions'
     __table_args__ = (UniqueConstraint('student_id', 'request_key'), UniqueConstraint('assignment_id', 'student_id'),
-                     CheckConstraint('target_count BETWEEN 1 AND 20', name='practice_target'))
+                     CheckConstraint('target_count BETWEEN 1 AND 20', name='practice_target'),
+                     CheckConstraint("mode IN ('adaptive','review','reinforcement')",name='practice_mode'))
     session_id: Mapped[int] = mapped_column(primary_key=True)
     school_id: Mapped[int] = mapped_column(ForeignKey('schools.school_id'))
     student_id: Mapped[int] = mapped_column(ForeignKey('students.student_id'), index=True)
@@ -41,6 +42,7 @@ class PracticeSession(Base):
     ended_reason: Mapped[str | None] = mapped_column(String(40))
     revision: Mapped[int] = mapped_column(Integer, default=0)
     counted: Mapped[bool] = mapped_column(Boolean, default=False)
+    mode: Mapped[str] = mapped_column(String(20), default='adaptive')
     created_at: Mapped[object] = mapped_column(UTCDateTime(), default=utcnow)
     ended_at: Mapped[object | None] = mapped_column(UTCDateTime())
 

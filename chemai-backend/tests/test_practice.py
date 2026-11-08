@@ -127,7 +127,9 @@ def test_subjective_review_and_reversal(client, engine, seeded):
     student=get_session(client,obj)
     assert student['score']==10 and 'ai_result' not in student['items'][0]
     with Session(engine) as db:
-        assert db.scalar(select(func.count()).select_from(WrongBook))==0
+        # Review history now retains a corrected entry; it no longer requires review.
+        assert db.scalar(select(func.count()).select_from(WrongBook).where(WrongBook.error_count>0))==0
+        assert db.scalar(select(WrongBook)).is_mastered
         assert db.get(Student,seeded['student']).exercises_completed==1
         assert db.scalar(select(KnowledgeMastery)).correct_count==1
         assert len(db.scalars(select(PracticeReviewEvent)).all())==2

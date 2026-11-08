@@ -188,3 +188,6 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/students/1/learning-summary' -
 ## 自适应练习
 
 新增学生 `/practice`、教师 `/practice/manage` 和 `/api/practice`，核心逻辑为 `app/services/adaptive_practice.py`。支持ZPD、障碍策略、AI生成与审核、四类题作答、AI建议与教师复核、掌握模型及错题回写。使用与接口、独立演示和0005迁移/回滚见 [练习说明](docs/adaptive-practice.md)。正常业务库未在开发验收中自动升级。
+
+
+间隔复习与错题强化入口为 `/review`、`/wrong`，需迁移至0006；规则、接口、停服备份与隔离验收见 [spaced-review.md](docs/spaced-review.md)。

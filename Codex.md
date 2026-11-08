@@ -51,3 +51,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 自适应练习进度
 
 新增学生 `/practice` 和教师 `/practice/manage`，后端 `/api/practice`、核心 `app/services/adaptive_practice.py`。按27号设计最近30题ZPD（40%/70%，冷启动medium）、薄弱知识点Top3和障碍矩阵生成个性化练习，AI失败题库兜底，warning新题需教师确认。支持四题型逐题作答、草稿恢复、单选即时判分、主观题AI建议及教师复核、持久任务、知识掌握及错题贡献回写；学生同时可访问本人诊断与练习。新增兼容迁移0005，开发验收未升级正常业务库；使用与隔离演示见 `chemai-backend/docs/adaptive-practice.md`，验收见 `openspec/changes/add-adaptive-practice/verification.md`。完整考试/OCR和间隔复习页面仍不在本轮范围。
+
+## 间隔复习与错题强化进度
+
+新增学生 `/wrong`、`/review` 与 `/wrong/training/{session_id}`；核心 `app/services/spaced_review.py`。依用户最新确认：新错题立即可复习，正确后间隔按1/3/7/14/30天推进，错误回退一档并清零连续正确，连续3次正式满分提前结束并移至已掌握历史。支持站内到期角标、隐藏答案逐题重答、草稿恢复、手动掌握、3道同知识点同难度同题型AI变式全对自动掌握；四题型、题目审核、教师复核、持久任务和知识证据复用原链路。成绩改分按事件重放，旧轮迟到结果不覆盖后续掌握或新错误；已完成考试在现有完成入口同步错题。新增兼容迁移0006，正常业务库未自动升级；使用、停服备份及隔离模拟AI演示见 `chemai-backend/docs/spaced-review.md`，验收见 `openspec/changes/add-spaced-review-and-wrong-question-training/verification.md`。本期不含每日自动练习、家长推送或完整考试/OCR。
