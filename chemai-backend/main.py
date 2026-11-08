@@ -11,7 +11,7 @@ from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
 from app.middleware.auth import AuthMiddleware
 
-def create_app(settings=None, engine=None, diagnosis_worker=True):
+def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True):
     @asynccontextmanager
     async def lifespan(application):
         application.state.auth_settings = settings or AuthSettings.from_env()
@@ -22,9 +22,15 @@ def create_app(settings=None, engine=None, diagnosis_worker=True):
         application.state.diagnosis_worker = DiagnosisWorker(application.state.session_factory) if diagnosis_worker else None
         if application.state.diagnosis_worker:
             application.state.diagnosis_worker.start()
+        from app.services.adaptive_practice import PracticeWorker
+        application.state.practice_worker = PracticeWorker(application.state.session_factory) if practice_worker else None
+        if application.state.practice_worker:
+            application.state.practice_worker.start()
         try:
             yield
         finally:
+            if application.state.practice_worker:
+                application.state.practice_worker.stop()
             if application.state.diagnosis_worker:
                 application.state.diagnosis_worker.stop()
             if engine is None:
@@ -39,11 +45,15 @@ def create_app(settings=None, engine=None, diagnosis_worker=True):
     application.include_router(workbench_router)
     from app.diagnosis_api import router as diagnosis_router
     application.include_router(diagnosis_router)
+    from app.practice_api import router as practice_router
+    application.include_router(practice_router)
     from app.banks import router as banks_router
     application.include_router(banks_router, prefix="/api/banks")
     application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)
     frontend = Path(__file__).resolve().parent.parent / "chemai-frontend" / "dist"
     @application.get("/exam-banks", include_in_schema=False)
+    @application.get("/practice", include_in_schema=False)
+    @application.get("/practice/manage", include_in_schema=False)
     @application.get("/diagnosis", include_in_schema=False)
     @application.get("/workbench", include_in_schema=False)
     def workbench_page():

@@ -47,3 +47,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 学生障碍诊断进度
 
 新增 `/diagnosis` 和 `/api/diagnosis`，核心 `app/services/diagnosis.py`；22条YAML迷思规则、四类原因、fusion-v1、已有完整判分记录完成后的持久自动任务、知识掌握热力图、建议/练习、教师配置覆盖和审计已实现。学生可登录但仅有本人诊断入口，旧三维数据保持兼容。兼容迁移0004未自动应用正常业务库；完整考试发布、作答录入与自动批改仍未实现。使用说明见 `chemai-backend/docs/diagnosis.md`，验收记录与任务见 `openspec/changes/add-barrier-diagnosis-engine/`。
+
+## 自适应练习进度
+
+新增学生 `/practice` 和教师 `/practice/manage`，后端 `/api/practice`、核心 `app/services/adaptive_practice.py`。按27号设计最近30题ZPD（40%/70%，冷启动medium）、薄弱知识点Top3和障碍矩阵生成个性化练习，AI失败题库兜底，warning新题需教师确认。支持四题型逐题作答、草稿恢复、单选即时判分、主观题AI建议及教师复核、持久任务、知识掌握及错题贡献回写；学生同时可访问本人诊断与练习。新增兼容迁移0005，开发验收未升级正常业务库；使用与隔离演示见 `chemai-backend/docs/adaptive-practice.md`，验收见 `openspec/changes/add-adaptive-practice/verification.md`。完整考试/OCR和间隔复习页面仍不在本轮范围。

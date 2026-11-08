@@ -87,6 +87,7 @@ onUnmounted(()=>{disposed=true;version++;catalogVersion++;cohortVersion++;clearP
   <div v-if="!recordId&&!loading" class="empty"><template v-if="isTeacher&&(!classId||!paperId)"><h2>请先选择班级和考试</h2><p>选择后查看对应学生的诊断报告。</p></template><template v-else><h2>暂无可诊断的作答记录</h2><p>请先完成考试及判分；此页面不会生成演示成绩。</p></template></div>
   <p v-if="loading" role="status">正在读取报告…</p>
   <template v-if="report">
+   <a class="secondary" :href="(isTeacher?'/practice/manage?student_id='+report.student_id+'&':'/practice?')+'kp='+encodeURIComponent((report.knowledge_points||[]).filter(k=>k.mastery<0.6).map(k=>k.name).slice(0,3).join('，'))">{{isTeacher?'布置针对性练习':'从薄弱知识点开始练习'}} →</a>
    <section class="diagnosis-card diagnosis-status">
     <div><span class="eyebrow">{{report.display_name}} · 第{{report.attempt_number}}次作答</span><h2>{{states[activeJob?.state]||'尚未生成新版诊断'}}</h2><p v-if="activeJob">已处理 {{activeJob.processed_count}} / {{activeJob.total_count}} 道错题</p><p v-if="running">系统会自动分批处理，无需逐批点击。</p></div>
     <div><button v-if="!activeJob" class="primary" :disabled="busy" @click="complete">完成登记并自动分析</button><button v-if="['failed','partial'].includes(activeJob?.state)" class="primary" :disabled="busy" @click="retry">重试失败诊断</button><button class="secondary" :disabled="busy" @click="showHistory">诊断历史</button></div>

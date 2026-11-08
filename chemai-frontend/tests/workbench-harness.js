@@ -16,7 +16,7 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench',rol
   }
   const storage=new Map([['chemai_token','test-token']])
   const sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}
-  const window={addEventListener:(name,fn)=>{listeners[name]=fn}}
+  const window={addEventListener:(name,fn)=>{listeners[name]=fn},dispatchEvent:()=>true}
   const fetch=async(path,options)=>{
     let data
     if(path==='/api/auth/me')data={role,username:'QA',account_id:1}
@@ -28,8 +28,8 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench',rol
   let code=compileScript(descriptor,{id:'qa',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
   code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,names)=>`const {${names.replace(/\s+as\s+/g,':')}}=Vue`)
     .replace(/import[^\n]+from[^\n]+/g,'').replace(/import\s+['"][^'"\n]+['"]/g,'').replace('export default','return')
-  const component=new Function('Vue','render','BankManager','DiagnosisWorkbench','sessionStorage','location','history','window','fetch',code)(
-    {...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},sessionStorage,location,history,window,fetch)
+  const component=new Function('Vue','render','BankManager','DiagnosisWorkbench','PracticeWorkbench','sessionStorage','location','history','window','fetch',code)(
+    {...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},{render:()=>Vue.h('div',{class:'practice-stub'})},sessionStorage,location,history,window,fetch)
   const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
   const detach=el=>{if(el.parent){const siblings=el.parent.children;siblings.splice(siblings.indexOf(el),1);el.parent=null}}
   const renderer=Vue.createRenderer({

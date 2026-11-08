@@ -1,0 +1,34 @@
+[
+  {
+    "question_type": "choice",
+    "state": "completed",
+    "score": 10.0,
+    "generation_audit": "awaiting_review",
+    "model": "deepseek-flash",
+    "synthetic_data_only": true
+  },
+  {
+    "question_type": "fill_blank",
+    "state": "completed",
+    "score": 0.0,
+    "generation_audit": "awaiting_review",
+    "model": "deepseek-flash",
+    "synthetic_data_only": true
+  },
+  {
+    "question_type": "calculation",
+    "state": "completed",
+    "score": 10.0,
+    "generation_audit": "awaiting_review",
+    "model": "deepseek-flash",
+    "synthetic_data_only": true
+  },
+  {
+    "question_type": "experiment",
+    "state": "completed",
+    "score": 0.0,
+    "generation_audit": "awaiting_review",
+    "model": "deepseek-flash",
+    "synthetic_data_only": true
+  }
+]

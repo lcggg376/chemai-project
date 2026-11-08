@@ -22,5 +22,7 @@ try {
     Write-Host "出题工作台：http://127.0.0.1:$Port/workbench"
     Write-Host "题库管理：http://127.0.0.1:$Port/exam-banks"
     Write-Host "障碍诊断：http://127.0.0.1:$Port/diagnosis"
+    Write-Host "自适应练习：http://127.0.0.1:$Port/practice"
+    Write-Host "教师练习管理：http://127.0.0.1:$Port/practice/manage"
     python -m uvicorn main:app --host 127.0.0.1 --port $Port
 } finally { Pop-Location }

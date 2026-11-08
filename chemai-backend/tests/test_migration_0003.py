@@ -72,7 +72,7 @@ def test_downgrade_refuses_unrepresentable_state(tmp_path, mode):
         command.downgrade(config, '0002')
     assert snapshot(engine) == before
     with engine.connect() as c:
-        assert c.scalar(text('SELECT version_num FROM alembic_version')) == '0004'
+        assert c.scalar(text('SELECT version_num FROM alembic_version')) == '0005'
 
 
 def test_upgrade_failure_rolls_back(tmp_path, monkeypatch):

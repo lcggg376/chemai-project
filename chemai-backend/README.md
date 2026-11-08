@@ -184,3 +184,7 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/students/1/learning-summary' -
 ## 学生障碍诊断
 
 新增 `/diagnosis` 页面及 `/api/diagnosis` 接口、22条YAML迷思规则、四类融合、考试完成自动任务和知识热力图。使用、API、隔离演示及0004迁移边界见 [诊断说明](docs/diagnosis.md)。本期接入已有完整判分记录，未实现完整考试作答/批改页面。
+
+## 自适应练习
+
+新增学生 `/practice`、教师 `/practice/manage` 和 `/api/practice`，核心逻辑为 `app/services/adaptive_practice.py`。支持ZPD、障碍策略、AI生成与审核、四类题作答、AI建议与教师复核、掌握模型及错题回写。使用与接口、独立演示和0005迁移/回滚见 [练习说明](docs/adaptive-practice.md)。正常业务库未在开发验收中自动升级。

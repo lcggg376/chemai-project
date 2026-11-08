@@ -1,0 +1,15 @@
+{
+  "passed": true,
+  "checks": [
+    "student self practice",
+    "wrong answer feedback",
+    "offline save retains answer",
+    "draft refresh recovery",
+    "ZPD next question",
+    "375px no horizontal overflow",
+    "subjective teacher review",
+    "private audit hidden",
+    "teacher preview and publish"
+  ],
+  "consoleErrors": []
+}

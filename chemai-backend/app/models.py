@@ -490,12 +490,14 @@ class DiagnosisEvent(Base):
 class WrongBook(TimestampMixin, Base):
     __tablename__ = "wrong_books"
     __table_args__ = (same_school("student_id", "student_id", "students"), same_school("question_id", "question_id", "questions"),
-                      UniqueConstraint("student_id", "question_id"), CheckConstraint("error_count >= 1", name="error_count"))
+                      UniqueConstraint("student_id", "question_id"), CheckConstraint("error_count >= 1 OR (error_count = 0 AND is_mastered = 1)", name="error_count"))
     wrong_id: Mapped[int] = mapped_column(primary_key=True)
     school_id: Mapped[int] = mapped_column(Integer)
     student_id: Mapped[int] = mapped_column(Integer, index=True)
     question_id: Mapped[int] = mapped_column(Integer, index=True)
     first_answer_id: Mapped[int | None] = mapped_column(fk("student_answers.answer_id"))
+    first_practice_answer_id: Mapped[int | None] = mapped_column(fk("practice_answers.answer_id"))
+    historical_error_count: Mapped[int | None] = mapped_column(Integer)
     error_count: Mapped[int] = mapped_column(default=1)
     is_mastered: Mapped[bool] = mapped_column(Boolean, default=False)
     notes: Mapped[str | None] = mapped_column(Text)
@@ -576,3 +578,6 @@ def validate_domain(session, flush_context, instances):
             if (record is None or item is None or related(session, record, "student", "student_id", Student) is not student
                     or related(session, item, "question", "question_id", Question) is not question or answer.is_correct):
                 raise ValueError("错题来源必须是该学生对该题的错误作答")
+
+# Register the independent practice domain for migrations and metadata.
+from . import practice_models  # noqa: E402,F401
