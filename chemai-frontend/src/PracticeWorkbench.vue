@@ -63,7 +63,7 @@ async function finish(){if(!window.confirm('结束本次练习？已提交答案
 })}
 function canLeave(){return !dirty.value||window.confirm('答案尚未同步，确认放弃未同步内容并离开？')}
 async function back(){if(!canLeave())return;dirty.value=false;current.value=null;sessionStorage.removeItem('chemai_practice_'+props.user.account_id);if(props.embedded){emit('close');return}await act(load)}
-async function refresh(){await act(async()=>{if(current.value){update(await request('/sessions/'+current.value.session_id));await loadMastery()}else await load()})}
+async function refresh(){await act(async()=>{if(current.value){update(await request('/sessions/'+current.value.session_id));await loadMastery()}else if(props.initialSessionId)await open(await request('/sessions/'+props.initialSessionId));else await load()})}
 async function makePreview(){await act(async()=>{
  const key=publicationKey
  const data=await request('/assignments/preview','POST',{...config(),student_ids:selectedStudents.value,request_key:key})
@@ -109,7 +109,7 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
 <section class="practice" :aria-busy="busy">
  <p v-if="error" class="error" role="alert">{{error}} <button class="text-button" :disabled="busy" @click="refresh">刷新状态</button></p>
  <p v-if="notice" class="practice-note" role="status">{{notice}}</p>
- <div class="practice-toolbar"><button v-if="current" class="secondary" :disabled="busy" @click="back">← 练习列表</button><span v-if="current" class="tag">{{states[current.state]}}</span><button class="text-button" :disabled="busy" @click="refresh">刷新</button></div>
+ <div class="practice-toolbar"><button v-if="current||embedded" class="secondary" :disabled="busy" @click="back">{{current?'← 练习列表':'← 返回列表'}}</button><span v-if="current" class="tag">{{states[current.state]}}</span><button class="text-button" :disabled="busy" @click="refresh">刷新</button></div>
  <template v-if="!current&&!embedded">
   <section class="practice-card">
    <h2>{{isTeacher?'布置个性化练习':'开始一次针对性练习'}}</h2>
