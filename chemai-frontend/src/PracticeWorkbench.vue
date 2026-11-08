@@ -97,7 +97,8 @@ onMounted(async()=>{
  timer=setInterval(async()=>{
   if(!live||busy.value||!current.value||dirty.value)return
   const awaitingAnswer=current.value.items.some(i=>i.submitted&&i.state!=='confirmed')
-  if(!hasWork.value&&!awaitingAnswer&&current.value.state!=='awaiting_review'&&!current.value.jobs.some(j=>j.state==='awaiting_review'))return
+  const revisableReport=current.value.state==='completed'&&!isTeacher.value&&current.value.items.some(i=>i.submitted&&i.question?.question_type!=='choice')
+  if(!hasWork.value&&!awaitingAnswer&&!revisableReport&&current.value.state!=='awaiting_review'&&!current.value.jobs.some(j=>j.state==='awaiting_review'))return
   const id=current.value.session_id
   try{const data=await request('/sessions/'+id);if(live&&current.value?.session_id===id){const changed=data.confirmed_count!==current.value.confirmed_count||data.score!==current.value.score;update(data);if(changed)await loadMastery();error.value=''}}catch(e){if(live&&current.value?.session_id===id)error.value=e.message}
  },2500)
