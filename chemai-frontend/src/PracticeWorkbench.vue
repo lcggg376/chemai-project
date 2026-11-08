@@ -38,7 +38,7 @@ async function load(){
  assignments.value=a.items;assignmentTotal.value=a.total;history.value=h.items;historyTotal.value=h.total
 }
 async function open(data){if(!canLeave())return;dirty.value=false;current.value=null;update(data);sessionStorage.setItem('chemai_practice_'+props.user.account_id,String(data.session_id));await loadMastery()}
-async function loadMastery(){if(!current.value)return;mastery.value=await request('/mastery/'+current.value.student_id+'?teacher_id='+current.value.teacher_id)}
+async function loadMastery(){if(!current.value)return;const id=current.value.session_id;const data=await request('/mastery/'+current.value.student_id+'?teacher_id='+current.value.teacher_id);if(live&&current.value?.session_id===id)mastery.value=data}
 async function begin(){await act(async()=>{const data=await request('/sessions','POST',{...config(),teacher_id:Number(teacherId.value),request_key:creationKey});creationKey=key();await open(data)})}
 async function startAssignment(id){await act(async()=>open(await request('/assignments/'+id+'/start','POST')))}
 async function saveDraft(){
@@ -87,9 +87,10 @@ onMounted(async()=>{
  })
  timer=setInterval(async()=>{
   if(!live||busy.value||!current.value||dirty.value)return
-  if(!hasWork.value&&current.value.state!=='awaiting_review'&&!current.value.jobs.some(j=>j.state==='awaiting_review'))return
+  const awaitingAnswer=current.value.items.some(i=>i.submitted&&i.state!=='confirmed')
+  if(!hasWork.value&&!awaitingAnswer&&current.value.state!=='awaiting_review'&&!current.value.jobs.some(j=>j.state==='awaiting_review'))return
   const id=current.value.session_id
-  try{const data=await request('/sessions/'+id);if(live&&current.value?.session_id===id){update(data);error.value=''}}catch(e){if(live&&current.value?.session_id===id)error.value=e.message}
+  try{const data=await request('/sessions/'+id);if(live&&current.value?.session_id===id){const changed=data.confirmed_count!==current.value.confirmed_count||data.score!==current.value.score;update(data);if(changed)await loadMastery();error.value=''}}catch(e){if(live&&current.value?.session_id===id)error.value=e.message}
  },2500)
 })
 onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener('beforeunload',beforeUnload);window.removeEventListener('practice-navigation',navigation)})
