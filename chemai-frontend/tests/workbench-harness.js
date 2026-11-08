@@ -4,7 +4,7 @@ import * as Vue from 'vue'
 
 // Mount the real SFC with Vue's in-memory renderer. DOM directives and network
 // are replaced so component state transitions run without a browser or server.
-export async function mountWorkbench(request=async()=>({}),path='/workbench'){
+export async function mountWorkbench(request=async()=>({}),path='/workbench',role='teacher'){
   const entries=[{path,state:null}];let index=0
   const location={pathname:path},listeners={}
   const history={
@@ -19,7 +19,7 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench'){
   const window={addEventListener:(name,fn)=>{listeners[name]=fn}}
   const fetch=async(path,options)=>{
     let data
-    if(path==='/api/auth/me')data={role:'teacher',username:'QA',account_id:1}
+    if(path==='/api/auth/me')data={role,username:'QA',account_id:1}
     else if(path.startsWith('/api/banks'))data={items:[{bank_id:1,name:'QA'}],total:1}
     else data=await request(path,options)
     return {ok:true,status:200,json:async()=>data}
@@ -28,8 +28,8 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench'){
   let code=compileScript(descriptor,{id:'qa',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
   code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,names)=>`const {${names.replace(/\s+as\s+/g,':')}}=Vue`)
     .replace(/import[^\n]+from[^\n]+/g,'').replace(/import\s+['"][^'"\n]+['"]/g,'').replace('export default','return')
-  const component=new Function('Vue','render','BankManager','sessionStorage','location','history','window','fetch',code)(
-    {...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},sessionStorage,location,history,window,fetch)
+  const component=new Function('Vue','render','BankManager','DiagnosisWorkbench','sessionStorage','location','history','window','fetch',code)(
+    {...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},sessionStorage,location,history,window,fetch)
   const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
   const detach=el=>{if(el.parent){const siblings=el.parent.children;siblings.splice(siblings.indexOf(el),1);el.parent=null}}
   const renderer=Vue.createRenderer({

@@ -73,3 +73,10 @@ python -m pytest -q
 本轮完整验收记录见 `openspec/changes/archive/2026-11-07-add-question-authoring-workbench/verification.md`，29/29 项任务完成。真实 deepseek-flash 已在独立验收库通过生成、教师修改、重新审核、确认入库和历史检索；用户人工确认浏览器刷新、关闭均提醒，取消后文字保留。后端 340 项测试、公式 3 项测试、本地配置 8 项检查及生产构建通过。手动功能不依赖 AI 配置；四维审核的规则覆盖边界仍如上所述。
 
 题库管理的本次验收及任务状态见 `openspec/changes/add-question-bank-management/verification.md`。新 API 主路径为 `/api/banks`，旧 `/api/exam-banks` 保留兼容；题目响应的 `bank_id` 可能为空，授权使用独立题目所有者。非空文件夹现在可删除并保留题目，这是相对旧接口的有意行为变化。
+
+
+## 障碍诊断页面
+
+`/diagnosis` 支持教师班级/考试/学生选择、学生本人报告、自动进度、文字等价知识热力图、四类证据、建议推荐、配置复核与历史。学生登录后仅显示诊断导航。后端完整判分记录是完成登记的前置条件；使用与隔离演示见 [诊断说明](../chemai-backend/docs/diagnosis.md)。
+
+在项目工具环境运行 `node --test tests/*.test.js` 与 `npm run build` 验证。

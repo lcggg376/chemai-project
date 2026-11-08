@@ -20,5 +20,7 @@ try {
     python -m alembic upgrade head
     if ($LASTEXITCODE -ne 0) { throw '数据库迁移失败' }
     Write-Host "出题工作台：http://127.0.0.1:$Port/workbench"
+    Write-Host "题库管理：http://127.0.0.1:$Port/exam-banks"
+    Write-Host "障碍诊断：http://127.0.0.1:$Port/diagnosis"
     python -m uvicorn main:app --host 127.0.0.1 --port $Port
 } finally { Pop-Location }

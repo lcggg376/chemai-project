@@ -42,3 +42,8 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 - 在 PowerShell 中执行工具命令前，先运行 `. .\.tools\env.ps1`；用户级 PATH 未修改。
 - 已检查：Node.js `24.22.1`、项目 Python `3.12.3`、Git `2.56.0.windows.4`。环境加载脚本优先使用后端虚拟环境，避免调用系统默认的 Anaconda Python `3.9.12`。
 - 操作约定见 `AGENTS.md`。安装与验证记录见 `.tools/INSTALLATION.md`。
+
+
+## 学生障碍诊断进度
+
+新增 `/diagnosis` 和 `/api/diagnosis`，核心 `app/services/diagnosis.py`；22条YAML迷思规则、四类原因、fusion-v1、已有完整判分记录完成后的持久自动任务、知识掌握热力图、建议/练习、教师配置覆盖和审计已实现。学生可登录但仅有本人诊断入口，旧三维数据保持兼容。兼容迁移0004未自动应用正常业务库；完整考试发布、作答录入与自动批改仍未实现。使用说明见 `chemai-backend/docs/diagnosis.md`，验收记录与任务见 `openspec/changes/add-barrier-diagnosis-engine/`。

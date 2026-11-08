@@ -179,3 +179,8 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/students/1/learning-summary' -
 ```
 
 不记录请求密码、完整令牌或 Authorization 头；验证错误响应移除输入值。报告响应采用字段白名单，不输出学号、原始作答、标准答案、班级统计或其他学生信息。当前仅 access token，无刷新或服务端注销黑名单；客户端删除令牌退出，停用账号可立即撤销访问。
+
+
+## 学生障碍诊断
+
+新增 `/diagnosis` 页面及 `/api/diagnosis` 接口、22条YAML迷思规则、四类融合、考试完成自动任务和知识热力图。使用、API、隔离演示及0004迁移边界见 [诊断说明](docs/diagnosis.md)。本期接入已有完整判分记录，未实现完整考试作答/批改页面。

@@ -1,0 +1,314 @@
+version: chemistry-v1
+fusion:
+  rule_weight: 0.4
+  llm_weight: 0.6
+reason_hints:
+  concept:
+  - 不理解概念
+  - 混淆概念
+  calculation:
+  - 计算错了
+  - 算错了
+  - 计算错误
+  reading:
+  - 漏看
+  - 审题失误
+  - 看错题
+  forgetting:
+  - 忘记了
+  - 想不起来
+  - 记不起来
+rules:
+- id: equilibrium-heat
+  module: 化学平衡
+  knowledge_points:
+  - 化学平衡
+  - 平衡移动
+  pattern: 升温平衡(一定|总是|总会)向放热方向移动
+  exclude: 升温.*吸热
+  reason_type: concept
+  confidence: 0.6
+  explanation: 先判断正反应吸放热，再判断升温后移动方向。
+  suggestion: 先判断正反应吸放热，再判断升温后移动方向。
+  positive: 升温平衡一定向放热方向移动
+  negative: 升温平衡向吸热方向移动
+- id: equilibrium-conditions
+  module: 化学平衡
+  knowledge_points:
+  - 化学平衡
+  - 勒夏特列原理
+  pattern: 多个条件.*(只看|仅看).*一个条件
+  exclude: 多个条件.*综合
+  reason_type: concept
+  confidence: 0.6
+  explanation: 多个条件同时改变时综合分析，不能只套用一个方向。
+  suggestion: 多个条件同时改变时综合分析，不能只套用一个方向。
+  positive: 多个条件同时改变只看一个条件
+  negative: 多个条件同时改变需要综合判断
+- id: equilibrium-catalyst
+  module: 化学平衡
+  knowledge_points:
+  - 化学平衡
+  - 催化剂
+  pattern: 催化剂(会|能|可以)(改变平衡|提高平衡产率|使平衡向)
+  exclude: 催化剂不改变平衡
+  reason_type: concept
+  confidence: 0.6
+  explanation: 区分到达平衡的速率和平衡位置，比较加催化剂前后的终态。
+  suggestion: 区分到达平衡的速率和平衡位置，比较加催化剂前后的终态。
+  positive: 催化剂会改变平衡位置
+  negative: 催化剂不改变平衡位置
+- id: equilibrium-pressure
+  module: 化学平衡
+  knowledge_points:
+  - 化学平衡
+  - 压强
+  pattern: 加压(一定|总是|总会)使平衡向右
+  exclude: 加压不一定
+  reason_type: concept
+  confidence: 0.6
+  explanation: 先检查气体参与与气体计量数变化，再判断加压影响。
+  suggestion: 先检查气体参与与气体计量数变化，再判断加压影响。
+  positive: 加压一定使平衡向右
+  negative: 加压不一定使平衡向右
+- id: redox-agent
+  module: 氧化还原
+  knowledge_points:
+  - 氧化还原反应
+  - 氧化还原
+  pattern: 氧化剂(失去电子|发生氧化)|还原剂(得到电子|发生还原)
+  exclude: 氧化剂得到电子.*还原剂失去电子
+  reason_type: concept
+  confidence: 0.6
+  explanation: 氧化剂得电子被还原，还原剂失电子被氧化，画电子转移箭头核对。
+  suggestion: 氧化剂得电子被还原，还原剂失电子被氧化，画电子转移箭头核对。
+  positive: 氧化剂失去电子
+  negative: 氧化剂得到电子，还原剂失去电子
+- id: redox-disproportionation
+  module: 氧化还原
+  knowledge_points:
+  - 氧化还原反应
+  - 歧化反应
+  pattern: 歧化反应.*(只升高|只降低|不能同时升降)
+  exclude: 歧化反应.*同时升降
+  reason_type: concept
+  confidence: 0.6
+  explanation: 逐一标出同一元素各产物中的化合价，分别统计升降。
+  suggestion: 逐一标出同一元素各产物中的化合价，分别统计升降。
+  positive: 歧化反应化合价只升高
+  negative: 歧化反应化合价同时升降
+- id: galvanic-pole
+  module: 氧化还原
+  knowledge_points:
+  - 原电池
+  - 电化学
+  pattern: 原电池负极(得到电子|发生还原)
+  exclude: 原电池负极失去电子
+  reason_type: concept
+  confidence: 0.6
+  explanation: 区分原电池电极和反应：负极失电子，正极得电子。
+  suggestion: 区分原电池电极和反应：负极失电子，正极得电子。
+  positive: 原电池负极发生还原
+  negative: 原电池负极失去电子
+- id: electrolytic-pole
+  module: 氧化还原
+  knowledge_points:
+  - 电解池
+  - 电化学
+  pattern: 电解池阳极(得到电子|发生还原)
+  exclude: 电解池阳极失去电子
+  reason_type: concept
+  confidence: 0.6
+  explanation: 以阳极氧化、阴极还原核对电极反应，勿混淆极性。
+  suggestion: 以阳极氧化、阴极还原核对电极反应，勿混淆极性。
+  positive: 电解池阳极得到电子
+  negative: 电解池阳极失去电子
+- id: molar-mass
+  module: 摩尔计算
+  knowledge_points:
+  - 物质的量
+  - 摩尔质量
+  - 摩尔计算
+  pattern: 摩尔质量(没有单位|无单位)
+  exclude: 摩尔质量.*g/mol
+  reason_type: concept
+  confidence: 0.6
+  explanation: 列出n=m/M中每个量及单位，区分摩尔质量和相对分子质量。
+  suggestion: 列出n=m/M中每个量及单位，区分摩尔质量和相对分子质量。
+  positive: 摩尔质量没有单位
+  negative: 摩尔质量单位为g/mol
+- id: molar-volume
+  module: 摩尔计算
+  knowledge_points:
+  - 气体摩尔体积
+  - 物质的量
+  - 摩尔计算
+  pattern: (液态水|液体水|液态CCl4).*22[.．]4
+  exclude: 液态水.*不能.*22
+  reason_type: concept
+  confidence: 0.6
+  explanation: 使用22.4L/mol前核对标准状况和物质是否为气态。
+  suggestion: 使用22.4L/mol前核对标准状况和物质是否为气态。
+  positive: 液态水的摩尔体积是22.4L/mol
+  negative: 液态水不能使用22.4L/mol
+- id: solution-volume
+  module: 摩尔计算
+  knowledge_points:
+  - 物质的量浓度
+  - 溶液浓度
+  - 摩尔计算
+  pattern: c=n/V.*V(是|为)溶剂体积
+  exclude: V是溶液体积
+  reason_type: concept
+  confidence: 0.6
+  explanation: 标记溶液总体积，勿用溶剂体积代入浓度公式。
+  suggestion: 标记溶液总体积，勿用溶剂体积代入浓度公式。
+  positive: c=n/V中V是溶剂体积
+  negative: c=n/V中V是溶液体积
+- id: avogadro-particles
+  module: 摩尔计算
+  knowledge_points:
+  - 阿伏伽德罗常数
+  - 物质的量
+  - 摩尔计算
+  pattern: 1mol水.*(只有|含有)NA个原子
+  exclude: 1mol水.*3NA个原子
+  reason_type: concept
+  confidence: 0.6
+  explanation: 先明确所数粒子是分子、原子还是电子，再按化学式计数。
+  suggestion: 先明确所数粒子是分子、原子还是电子，再按化学式计数。
+  positive: 1mol水只有NA个原子
+  negative: 1mol水含3NA个原子
+- id: isomer-conformation
+  module: 有机化学
+  knowledge_points:
+  - 同分异构体
+  - 有机化学
+  pattern: 构象异构(都|也|应)算(作|进)?同分异构体
+  exclude: 构象异构不算
+  reason_type: concept
+  confidence: 0.6
+  explanation: 按连接方式计结构异构体，不把单键旋转构象重复计数。
+  suggestion: 按连接方式计结构异构体，不把单键旋转构象重复计数。
+  positive: 构象异构也算同分异构体
+  negative: 构象异构不算结构异构体
+- id: addition-substitution
+  module: 有机化学
+  knowledge_points:
+  - 加成反应
+  - 取代反应
+  - 有机化学
+  pattern: 加成反应(就是|是)取代
+  exclude: 加成反应不是取代
+  reason_type: concept
+  confidence: 0.6
+  explanation: 分别画出不饱和键变化和被替换原子，区分加成与取代。
+  suggestion: 分别画出不饱和键变化和被替换原子，区分加成与取代。
+  positive: 加成反应就是取代
+  negative: 加成反应不是取代
+- id: elimination-conditions
+  module: 有机化学
+  knowledge_points:
+  - 消去反应
+  - 乙醇
+  - 有机化学
+  pattern: 卤代烃.*NaOH水溶液.*(消去|制烯烃)
+  exclude: NaOH水溶液.*水解
+  reason_type: concept
+  confidence: 0.6
+  explanation: 对比卤代烃水解与消去的溶剂条件；乙醇脱水还需限定温度和催化条件。
+  suggestion: 对比卤代烃水解与消去的溶剂条件；乙醇脱水还需限定温度和催化条件。
+  positive: 卤代烃在NaOH水溶液中消去
+  negative: 卤代烃在NaOH水溶液中水解
+- id: esterification
+  module: 有机化学
+  knowledge_points:
+  - 酯化反应
+  - 有机化学
+  pattern: 酯化.*(醇脱羟基|不可逆)
+  exclude: 酯化.*酸脱羟基醇脱氢
+  reason_type: concept
+  confidence: 0.6
+  explanation: 以典型羧酸与醇的酯化为例追踪羟基和氢的来源及可逆性。
+  suggestion: 以典型羧酸与醇的酯化为例追踪羟基和氢的来源及可逆性。
+  positive: 酯化是醇脱羟基
+  negative: 酯化是酸脱羟基醇脱氢
+- id: ionic-dissociation
+  module: 化学用语
+  knowledge_points:
+  - 离子方程式
+  - 电解质
+  pattern: (弱电解质|水|沉淀)(都|也|必须)拆成离子
+  exclude: 弱电解质不拆
+  reason_type: concept
+  confidence: 0.6
+  explanation: 先按物态和电解质强弱判断是否拆写，再核对电荷与原子守恒。
+  suggestion: 先按物态和电解质强弱判断是否拆写，再核对电荷与原子守恒。
+  positive: 弱电解质也拆成离子
+  negative: 弱电解质不拆成离子
+- id: formula-case
+  module: 化学用语
+  knowledge_points:
+  - 化学式
+  - 化学用语
+  pattern: Co(就是|是)一氧化碳|CO(就是|是)钴
+  exclude: Co是钴.*CO是一氧化碳
+  reason_type: concept
+  confidence: 0.6
+  explanation: 逐字核对元素符号大小写，区分Co和CO。
+  suggestion: 逐字核对元素符号大小写，区分Co和CO。
+  positive: Co是一氧化碳
+  negative: Co是钴，CO是一氧化碳
+- id: thermochemical-scaling
+  module: 化学用语
+  knowledge_points:
+  - 热化学方程式
+  - 反应热
+  pattern: 系数加倍.*(焓变|ΔH)(不变|不加倍)
+  exclude: 系数加倍.*焓变加倍
+  reason_type: concept
+  confidence: 0.6
+  explanation: 核对物态和计量系数，反应倍乘时反应焓同步倍乘。
+  suggestion: 核对物态和计量系数，反应倍乘时反应焓同步倍乘。
+  positive: 系数加倍但焓变不变
+  negative: 系数加倍且焓变加倍
+- id: electrode-electrons
+  module: 化学用语
+  knowledge_points:
+  - 电极反应式
+  - 电化学
+  pattern: 电极反应式(不需要|不用)写电子
+  exclude: 电极反应式需要写电子
+  reason_type: concept
+  confidence: 0.6
+  explanation: 检查电极反应的电子、原子、电荷守恒和酸碱介质。
+  suggestion: 检查电极反应的电子、原子、电荷守恒和酸碱介质。
+  positive: 电极反应式不用写电子
+  negative: 电极反应式需要写电子
+- id: electron-spin
+  module: 物质结构
+  knowledge_points:
+  - 电子排布
+  - 物质结构
+  pattern: 同一轨道.*(两个电子|2个电子).*自旋相同
+  exclude: 同一轨道.*自旋相反
+  reason_type: concept
+  confidence: 0.6
+  explanation: 先满足泡利原理，再结合能量最低与洪特规则画轨道图。
+  suggestion: 先满足泡利原理，再结合能量最低与洪特规则画轨道图。
+  positive: 同一轨道两个电子自旋相同
+  negative: 同一轨道两个电子自旋相反
+- id: molecular-shape
+  module: 物质结构
+  knowledge_points:
+  - 分子构型
+  - 杂化轨道
+  - 物质结构
+  pattern: sp3杂化.*(一定|必然).*正四面体
+  exclude: sp3杂化不一定
+  reason_type: concept
+  confidence: 0.6
+  explanation: 区分电子域构型和分子几何，计入孤电子对后再判断形状。
+  suggestion: 区分电子域构型和分子几何，计入孤电子对后再判断形状。
+  positive: sp3杂化一定是正四面体
+  negative: sp3杂化不一定是正四面体

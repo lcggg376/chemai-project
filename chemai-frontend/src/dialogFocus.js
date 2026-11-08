@@ -1,8 +1,7 @@
 const cleanups = new WeakMap()
 
-export function containDialogFocus(dialog) {
+export function containDialogFocus(dialog, opener = dialog.ownerDocument.activeElement) {
   const doc = dialog.ownerDocument
-  const opener = doc.activeElement
   dialog.tabIndex = -1
   const controls = () => [...dialog.querySelectorAll('button,[href],input,select,textarea,[tabindex]')]
     .filter(el => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length)
@@ -37,6 +36,6 @@ export function containDialogFocus(dialog) {
 }
 
 export const dialogFocus = {
-  mounted(dialog) { cleanups.set(dialog, containDialogFocus(dialog)) },
+  mounted(dialog, binding) { cleanups.set(dialog, containDialogFocus(dialog, binding?.value || undefined)) },
   beforeUnmount(dialog) { cleanups.get(dialog)?.(); cleanups.delete(dialog) },
 }

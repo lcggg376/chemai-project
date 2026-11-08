@@ -11,14 +11,14 @@ from enum import StrEnum
 
 from sqlalchemy import (
     Boolean, CheckConstraint, Enum, ForeignKey, ForeignKeyConstraint, Integer,
-    Numeric, String, Text, UniqueConstraint, event, inspect, select, func, insert, update,
+    Numeric, String, Text, UniqueConstraint, event, inspect, select, func, insert, update, JSON,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
 
 from .database import Base, UTCDateTime, utcnow
 from .json_schemas import (
     AuditReport, BarrierProfile, LearningPlan, Option, QuestionSnapshot,
-    QuestionStats, ReviewEntry, SchemaJSON, WeakKnowledgePoint,
+    QuestionStats, ReviewEntry, SchemaJSON, WeakKnowledgePoint, DiagnosisProfile,
 )
 
 
@@ -195,6 +195,9 @@ class Student(TimestampMixin, Base):
     display_name: Mapped[str] = mapped_column(String(80), comment="学生化名，不采集真实姓名")
     barrier_profile: Mapped[dict | None] = mapped_column(SchemaJSON(BarrierProfile))
     profile_updated_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    diagnosis_profile: Mapped[dict | None] = mapped_column(SchemaJSON(DiagnosisProfile))
+    diagnosis_revision: Mapped[int] = mapped_column(default=0, server_default="0")
+    diagnosis_origin: Mapped[str] = mapped_column(String(20), default="legacy", server_default="legacy")
     exercises_completed: Mapped[int] = mapped_column(default=0)
     last_practice_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     bind_code: Mapped[str | None] = mapped_column(String(6), unique=True)
@@ -398,6 +401,7 @@ class ExamRecord(TimestampMixin, Base):
     paper_id: Mapped[int] = mapped_column(Integer, index=True)
     attempt_number: Mapped[int] = mapped_column(Integer, default=1)
     taken_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
+    completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     student: Mapped[Student] = relationship(back_populates="exam_records", overlaps="paper,records")
     paper: Mapped[ExamPaper] = relationship(back_populates="records", overlaps="student,exam_records")
     answers: Mapped[list["StudentAnswer"]] = relationship(back_populates="record", passive_deletes="all", overlaps="paper_question")
@@ -440,6 +444,47 @@ class Diagnosis(TimestampMixin, Base):
     barrier_profile: Mapped[dict | None] = mapped_column(SchemaJSON(BarrierProfile))
     student: Mapped[Student] = relationship()
     record: Mapped[ExamRecord | None] = relationship()
+
+
+class AnswerDiagnosis(TimestampMixin, Base):
+    __tablename__ = "answer_diagnoses"
+    diagnosis_id: Mapped[int] = mapped_column(primary_key=True)
+    answer_id: Mapped[int] = mapped_column(fk("student_answers.answer_id"), unique=True)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON(none_as_null=True))
+
+
+class DiagnosisJob(TimestampMixin, Base):
+    __tablename__ = "diagnosis_jobs"
+    __table_args__ = (UniqueConstraint("record_id", "fingerprint", name="uq_diagnosis_jobs_source"),
+                      CheckConstraint("processed_count >= 0 AND total_count >= 0", name="diagnosis_job_counts"))
+    job_id: Mapped[int] = mapped_column(primary_key=True)
+    record_id: Mapped[int] = mapped_column(fk("exam_records.record_id"))
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    state: Mapped[str] = mapped_column(String(20), default="pending")
+    token: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(UTCDateTime())
+    profile_revision: Mapped[int] = mapped_column(Integer, default=0)
+    processed_count: Mapped[int] = mapped_column(Integer, default=0)
+    total_count: Mapped[int] = mapped_column(Integer, default=0)
+    error_code: Mapped[str | None] = mapped_column(String(100))
+
+
+class DiagnosisConfig(TimestampMixin, Base):
+    __tablename__ = "diagnosis_configs"
+    config_id: Mapped[int] = mapped_column(primary_key=True)
+    teacher_id: Mapped[int] = mapped_column(fk("teachers.teacher_id"), unique=True)
+    thresholds: Mapped[dict] = mapped_column(JSON(none_as_null=True))
+
+
+class DiagnosisEvent(Base):
+    __tablename__ = "diagnosis_events"
+    event_id: Mapped[int] = mapped_column(primary_key=True)
+    student_id: Mapped[int | None] = mapped_column(fk("students.student_id"))
+    teacher_id: Mapped[int] = mapped_column(fk("teachers.teacher_id"))
+    kind: Mapped[str] = mapped_column(String(40))
+    detail: Mapped[dict] = mapped_column(JSON(none_as_null=True))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
 
 
 class WrongBook(TimestampMixin, Base):

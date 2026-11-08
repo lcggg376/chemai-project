@@ -72,3 +72,12 @@ test('restoration stops when navigation removes a disabled trigger',()=>{
   assert.equal(f.observers[0].disconnected,true)
   assert.notEqual(f.doc.activeElement,f.opener)
 })
+
+test('async dialog restores the explicit trigger even after disabling it blurred focus',()=>{
+  const f=fixture()
+  f.doc.activeElement={name:'body'}
+  dialogFocus.mounted(f.dialog,{value:f.opener})
+  assert.equal(f.doc.activeElement,f.first)
+  dialogFocus.beforeUnmount(f.dialog)
+  assert.equal(f.doc.activeElement,f.opener)
+})

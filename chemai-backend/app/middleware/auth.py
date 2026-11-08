@@ -13,6 +13,7 @@ PUBLIC_ENDPOINTS = frozenset({
     ("GET", "/openapi.json"), ("GET", "/redoc"),
     ("GET", "/workbench"),
     ("GET", "/exam-banks"),
+    ("GET", "/diagnosis"),
 })
 
 

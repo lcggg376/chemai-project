@@ -11,15 +11,22 @@ from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
 from app.middleware.auth import AuthMiddleware
 
-def create_app(settings=None, engine=None):
+def create_app(settings=None, engine=None, diagnosis_worker=True):
     @asynccontextmanager
     async def lifespan(application):
         application.state.auth_settings = settings or AuthSettings.from_env()
         application.state.engine = engine if engine is not None else make_engine()
         application.state.session_factory = make_session_factory(application.state.engine)
+        from app.services.diagnosis import DiagnosisWorker, load_rules
+        load_rules()
+        application.state.diagnosis_worker = DiagnosisWorker(application.state.session_factory) if diagnosis_worker else None
+        if application.state.diagnosis_worker:
+            application.state.diagnosis_worker.start()
         try:
             yield
         finally:
+            if application.state.diagnosis_worker:
+                application.state.diagnosis_worker.stop()
             if engine is None:
                 application.state.engine.dispose()
 
@@ -30,11 +37,14 @@ def create_app(settings=None, engine=None):
     application.include_router(api_router)
     from app.workbench import router as workbench_router
     application.include_router(workbench_router)
+    from app.diagnosis_api import router as diagnosis_router
+    application.include_router(diagnosis_router)
     from app.banks import router as banks_router
     application.include_router(banks_router, prefix="/api/banks")
     application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)
     frontend = Path(__file__).resolve().parent.parent / "chemai-frontend" / "dist"
     @application.get("/exam-banks", include_in_schema=False)
+    @application.get("/diagnosis", include_in_schema=False)
     @application.get("/workbench", include_in_schema=False)
     def workbench_page():
         if not (frontend / "index.html").is_file():

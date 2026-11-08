@@ -32,6 +32,19 @@ class BarrierProfile(Schema):
         return self
 
 
+class DiagnosisProfile(Schema):
+    concept: Probability
+    calculation: Probability
+    reading: Probability
+    forgetting: Probability
+
+    @model_validator(mode="after")
+    def normalized(self):
+        if abs(sum((self.concept, self.calculation, self.reading, self.forgetting)) - 1) > 1e-6:
+            raise ValueError("四类画像占比之和必须为1")
+        return self
+
+
 class Option(Schema):
     label: Literal["A", "B", "C", "D"]
     text: str
