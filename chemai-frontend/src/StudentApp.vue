@@ -64,7 +64,7 @@ onBeforeUnmount(()=>{alive=false;generation++;clearInterval(timer);window.remove
   <header class="student-header"><button v-if="route.page!=='home'" class="student-back" @click="navigate(returnPath())">‹ <span>返回</span></button><a v-else class="student-brand" href="/student/home" @click.prevent="navigate('/student/home')">C<span>AI</span><b>ChemAI</b></a><strong>{{title}}</strong><button class="student-avatar" aria-label="个人设置" @click="navigate('/student/settings')">{{profile?.display_name?.slice(0,1)||'我'}}</button></header>
   <main class="student-main">
    <section v-if="intro" class="student-card student-intro"><h2>你的化学学习搭子</h2><p>先了解自己，再练习与复习。正式成绩由教师把关，进步只和自己比较。</p><button class="primary" @click="introduced">开始探索</button><button class="secondary" @click="introduced">跳过介绍</button></section>
-   <StudentHome v-if="route.page==='home'" :api="api" :profile="profile" @navigate="navigate" />
+   <StudentHome v-if="route.page==='home'" :api="api" :profile="profile" :due="due" @navigate="navigate" />
    <StudentExams v-else-if="route.page==='exams'" :key="route.url" :api="api" :route="route" @navigate="navigate" />
    <PracticeWorkbench v-else-if="route.page==='practice'" :api="api" :user="user" :initial-session-id="route.id||Number(route.query.get('session'))||undefined" @updated="practiced" />
    <ReviewWorkbench v-else-if="route.page==='wrong'||route.page==='review'" :key="route.page+':'+(route.id||route.query.get('session')||'')" :api="api" :user="user" :mode="route.page==='review'?'review':'wrong'" />
