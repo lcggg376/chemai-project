@@ -588,3 +588,4 @@ def validate_domain(session, flush_context, instances):
 from . import practice_models  # noqa: E402,F401
 from . import review_models  # noqa: E402,F401
 from . import analytics_models  # noqa: E402,F401
+from . import ocr_models  # noqa: E402,F401

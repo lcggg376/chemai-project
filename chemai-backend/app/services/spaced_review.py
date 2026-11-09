@@ -162,6 +162,7 @@ def on_confirm(db, session, item, answer, wrong, first_confirmation=True):
 
 
 def source_snapshot(db, wrong):
+    from .exam_evidence import time_expression, times
     candidates=[]
     row = db.execute(select(PracticeItem, PracticeAnswer).join(PracticeAnswer, PracticeAnswer.item_id==PracticeItem.item_id).join(PracticeSession, PracticeSession.session_id==PracticeItem.session_id).where(
         PracticeSession.student_id==wrong.student_id, PracticeItem.question_id==wrong.question_id,
@@ -171,11 +172,11 @@ def source_snapshot(db, wrong):
     row = db.execute(select(ExamPaperQuestion, StudentAnswer, ExamRecord).join(StudentAnswer, StudentAnswer.item_id==ExamPaperQuestion.item_id).join(ExamRecord, ExamRecord.record_id==StudentAnswer.record_id).where(
         ExamRecord.student_id==wrong.student_id, ExamRecord.completed_at.is_not(None),
         ExamPaperQuestion.question_id==wrong.question_id, StudentAnswer.score<ExamPaperQuestion.max_score
-        ).order_by(ExamRecord.completed_at.desc())).first()
+        ).order_by(time_expression().desc())).first()
     if row:
         snapshot={**row[0].snapshot}
         snapshot.setdefault('difficulty',db.get(Question,wrong.question_id).difficulty)
-        candidates.append((snapshot, {'answer': row[1].student_answer}, row[2].completed_at))
+        candidates.append((snapshot, {'answer': row[1].student_answer}, times(db, [row[2]])[row[2].record_id]))
     if candidates:
         return max(candidates,key=lambda r:r[2])
     question = db.get(Question, wrong.question_id)
@@ -253,6 +254,8 @@ def sync_exam(db, record):
     from ..practice_models import PracticeWrongContribution
     if not record.completed_at:
         return
+    from .exam_evidence import is_ocr
+    ocr_source = is_ocr(db, record)
     for answer in record.answers:
         item=answer.paper_question
         active=answer.score<item.max_score
@@ -291,8 +294,11 @@ def sync_exam(db, record):
                 db.flush()
                 previous=list(db.scalars(select(ReviewEvent).where(ReviewEvent.plan_id==plan.plan_id,
                     ReviewEvent.source_key==f'exam:{answer.answer_id}').order_by(ReviewEvent.event_id)))
+                reopen = previous[0].payload.get('reopen',True) if previous else newly_tracked
+                if not previous and ocr_source and plan.status == 'done' and plan.completed_at and record.taken_at < plan.completed_at:
+                    reopen = False
                 append(db,plan,f'exam:{answer.answer_id}',len(previous),'error',{'active':active,
-                    'reopen':previous[0].payload.get('reopen',True) if previous else newly_tracked})
+                    'reopen':reopen, **({'evidence_time': record.taken_at.isoformat()} if ocr_source else {})})
             finally:
                 db.info.pop('practice_wrong_sync',None)
         else:

@@ -24,5 +24,6 @@ try {
     Write-Host "障碍诊断：http://127.0.0.1:$Port/diagnosis"
     Write-Host "自适应练习：http://127.0.0.1:$Port/practice"
     Write-Host "教师练习管理：http://127.0.0.1:$Port/practice/manage"
+    Write-Host "答题卡OCR批改：http://127.0.0.1:$Port/ocr-grading"
     python -m uvicorn main:app --host 127.0.0.1 --port $Port
 } finally { Pop-Location }

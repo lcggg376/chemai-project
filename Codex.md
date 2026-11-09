@@ -27,7 +27,7 @@ ChemAI 是一个化学自适应学习平台，面向教师、学生和家长。
 已实现 18 个 SQLAlchemy 模型，覆盖组织、三角色账户档案、题库、试卷、学生多次考试作答、诊断报告、错题与复习、亲子绑定；默认 SQLite 库 `chemai-backend/data/chemai.db` 已迁移至 `0001`。
 已实现 python-jose JWT 登录、Argon2 密码哈希、教师／学生／家长角色与对象级权限，认证逻辑位于 `app/auth.py`，默认保护 API 的中间件位于 `app/middleware/auth.py`。
 提供本地账号初始化命令、教师题库与考试基础信息管理、任教班级名单及可见学生学情摘要。已新增 Vue3 出题工作台 `/workbench`，支持教师登录、手动题目 CRUD、搜索筛选、出题历史、AI 可编辑草稿及保守的四维规则审核；AI 需配置兼容 Chat Completions 的服务，复杂化学语义仍需人工复核。前端在 `chemai-frontend/`，根目录 `start-workbench.ps1` 默认在 8001 端口构建并启动。完整组卷／作答批改流程尚未实现，学生作答提供权限与本人考试记录守卫供后续接入。
-根目录启动脚本现支持读取 `chemai-backend/.env`，可在本机填写 DeepSeek 密钥，文件已被 Git 忽略；已有非空进程环境变量优先，直接运行 uvicorn 不自动读文件。启动服务前必须配置 `JWT_SECRET_KEY`（至少 32 字节）；无默认账号密码。后端测试、初始化和启动步骤见 `chemai-backend/README.md`。
+根目录启动脚本现支持读取 `chemai-backend/.env`，可在本机填写 DeepSeek 密钥，文件已被 Git 忽略；已有非空进程环境变量优先，直接运行 uvicorn 也读取后端 .env，非空进程环境变量优先。启动服务前必须配置 `JWT_SECRET_KEY`（至少 32 字节）；无默认账号密码。后端测试、初始化和启动步骤见 `chemai-backend/README.md`。
 Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.env`、SQLite 数据库和本地工具安装文件。
 已执行 `openspec init --tools codex` 初始化并刷新规格体系。出题工作台变更 `add-question-authoring-workbench` 的 29/29 项任务及 41 个场景已验收完成，两个能力同步至主规格，记录归档于 `openspec/changes/archive/2026-11-07-add-question-authoring-workbench/`。最终后端 340 项、公式 3 项、本地配置 8 项检查及前端生产构建通过；真实 DeepSeek 已在独立库通过生成、修改、审核入库及历史回读，用户人工确认原生刷新/关闭提醒及取消后文字保留。新增兼容迁移 `0002` 修复三张表六项唯一约束重名，原 `0001` 不变；默认业务库未在本轮自动升级，运行启动脚本前应停服备份。
 
@@ -59,3 +59,8 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 学情分析与预警进度
 
 新增教师 `/dashboard`、汇总 `/api/dashboard/` 及 `/warnings`，核心为 `app/services/learning_analytics.py`、`app/services/early_warning.py`。按来源统计正式考试/练习/复习/强化，提供知识点得分率热力图、学生下钻及Chart.js最近5场百分制平均分。最近两场不同考试均严格低于60%即时高亮，并加入第四类预警；原连续未作答、成绩下滑、高错题率规则保留，每日00:00 UTC（北京时间08:00）检查，也可手动检查。无最低题量、无冷却期，仅待处理去重，支持处理审计、改分依据解除和持久任务恢复。新增兼容迁移0007，正常业务库未自动升级；部署和全新隔离演示见 `chemai-backend/docs/dashboard.md`，验收见 `openspec/changes/add-learning-analytics-and-early-warning/verification.md`。本期不含跨班对比、PDF或家长通知。
+
+
+## 答题卡OCR批改进度
+
+新增教师 `/ocr-grading`（兼容 `/ocr`、`/ocr/grading`），核心 `app/services/ocr_pipeline.py`，API `/api/ocr`。按最新确认支持MinerU 4.x隔离CLI优先解析PDF、百度doc_analysis图片/逐页兜底及公式识别请求；四题型建议批改、最小试卷配置、学生页组及实际考试时间确认、逐题复核后幂等原子入库、成绩修订审计、诊断/错题/知识掌握/学情联动，另含试卷导入本人题库与三个受限工具的专用Agent确认卡。新增兼容迁移0008，仅在隔离库验收，未升级正常业务库。百度凭证由后端.env读取，不硬编码；缺配置/模型真实报错，不伪造降级或把OCR失败判错。使用、私有文件与部署见 `chemai-backend/docs/ocr-grading.md`；验收见 `openspec/changes/add-answer-sheet-ocr-grading/verification.md`。

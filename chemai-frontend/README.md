@@ -80,3 +80,6 @@ python -m pytest -q
 `/diagnosis` 支持教师班级/考试/学生选择、学生本人报告、自动进度、文字等价知识热力图、四类证据、建议推荐、配置复核与历史。学生登录后仅显示诊断导航。后端完整判分记录是完成登记的前置条件；使用与隔离演示见 [诊断说明](../chemai-backend/docs/diagnosis.md)。
 
 在项目工具环境运行 `node --test tests/*.test.js` 与 `npm run build` 验证。
+
+
+答题卡批改入口 `/ocr-grading`，兼容 `/ocr` 和 `/ocr/grading`。OCR工作台按需加载，提供照片/PDF上传、原页与修正、最小试卷、页组、逐题复核、题库导入及专用对话。API沿用认证客户端，FormData由浏览器设置multipart边界，私有预览带Authorization后转blob，离开释放URL。409冲突保留本地输入，可读取服务器内容核对后明确采用版本再重试。部署配置与隔离演示见 `../chemai-backend/docs/ocr-grading.md`。

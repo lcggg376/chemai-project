@@ -190,7 +190,7 @@ def delete_bank(bank_id: PositiveID, session: DB, principal: BankUser):
 @router.get("/{bank_id}/questions")
 def questions(bank_id: PositiveID, session: DB, principal: BankUser, offset: Offset = 0, limit: Limit = 20,
               q: str = Query("", max_length=200), difficulty: Difficulty | None = None,
-              source: Literal["manual", "ai"] | None = None, question_type: QuestionType | None = None):
+              source: Literal["manual", "ai", "ocr"] | None = None, question_type: QuestionType | None = None):
     bank = bank_for_read(session, principal, bank_id)
     query = filter_questions(member_query(bank_id), q, difficulty, source, question_type)
     rows, total = paginate(session, query.order_by(Member.position, Member.item_id), offset, limit)

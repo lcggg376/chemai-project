@@ -16,6 +16,7 @@ PUBLIC_ENDPOINTS = frozenset({
     ("GET", "/exam-banks"),
     ("GET", "/diagnosis"),
     ("GET", "/dashboard"), ("GET", "/warnings"),
+    ("GET", "/ocr-grading"), ("GET", "/ocr"), ("GET", "/ocr/grading"),
     ("GET", "/practice"),
     ("GET", "/practice/manage"),
     ("GET", "/wrong"), ("GET", "/review"),
@@ -46,5 +47,26 @@ class AuthMiddleware:
         except HTTPException as exc:
             response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
             await response(scope, receive, send)
+            return
+        if scope['method'] == 'POST' and scope['path'] == '/api/ocr/batches':
+            # Bound multipart transport before Starlette spools all uploaded files.
+            maximum = 102 * 1024 * 1024
+            lengths = [value for key, value in scope['headers'] if key.lower() == b'content-length']
+            try:
+                if len(lengths) > 1 or lengths and int(lengths[0]) > maximum:
+                    await JSONResponse({'detail': '上传请求体超限，单批最多100MiB材料'}, status_code=413)(scope, receive, send)
+                    return
+            except ValueError:
+                await JSONResponse({'detail': '无效请求长度'}, status_code=400)(scope, receive, send)
+                return
+            count = 0
+            async def bounded_receive():
+                nonlocal count
+                message = await receive()
+                count += len(message.get('body', b''))
+                if count > maximum:
+                    raise HTTPException(413, '上传请求体超限，单批最多100MiB材料')
+                return message
+            await self.app(scope, bounded_receive, send)
             return
         await self.app(scope, receive, send)

@@ -71,7 +71,7 @@ def info(q):
 
 @router.get("/questions")
 def questions(session: DB, principal: BankUser, q: str = Query("", max_length=200),
-              difficulty: Difficulty | None = None, source: Literal["manual", "ai"] | None = None,
+              difficulty: Difficulty | None = None, source: Literal["manual", "ai", "ocr"] | None = None,
               question_type: QuestionType | None = None, bank_id: int | None = Query(None, gt=0, le=2**63 - 1),
               unclassified: bool = False,
               offset: Offset = 0, limit: Limit = 20):

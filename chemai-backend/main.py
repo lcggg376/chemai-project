@@ -11,7 +11,13 @@ from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
 from app.middleware.auth import AuthMiddleware
 
-def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None):
+def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None, ocr_worker=None):
+    if settings is None and engine is None:
+        import os
+        from dotenv import dotenv_values
+        for name, value in dotenv_values(Path(__file__).resolve().parent / '.env').items():
+            if value is not None and not os.getenv(name):
+                os.environ[name] = value
     @asynccontextmanager
     async def lifespan(application):
         application.state.auth_settings = settings or AuthSettings.from_env()
@@ -31,9 +37,16 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         application.state.warning_worker = WarningWorker(application.state.session_factory) if enabled else None
         if application.state.warning_worker:
             application.state.warning_worker.start()
+        from app.services.ocr_pipeline import OCRWorker
+        ocr_enabled = (diagnosis_worker or practice_worker) if ocr_worker is None else ocr_worker
+        application.state.ocr_worker = OCRWorker(application.state.session_factory) if ocr_enabled else None
+        if application.state.ocr_worker:
+            application.state.ocr_worker.start()
         try:
             yield
         finally:
+            if application.state.ocr_worker:
+                application.state.ocr_worker.stop()
             if application.state.warning_worker:
                 application.state.warning_worker.stop()
             if application.state.practice_worker:
@@ -59,11 +72,16 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     from app.dashboard_api import router as dashboard_router, warning_router
     application.include_router(dashboard_router)
     application.include_router(warning_router)
+    from app.ocr_api import router as ocr_router
+    application.include_router(ocr_router)
     from app.banks import router as banks_router
     application.include_router(banks_router, prefix="/api/banks")
     application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)
     frontend = Path(__file__).resolve().parent.parent / "chemai-frontend" / "dist"
     @application.get("/exam-banks", include_in_schema=False)
+    @application.get("/ocr-grading", include_in_schema=False)
+    @application.get("/ocr", include_in_schema=False)
+    @application.get("/ocr/grading", include_in_schema=False)
     @application.get("/dashboard", include_in_schema=False)
     @application.get("/warnings", include_in_schema=False)
     @application.get("/practice", include_in_schema=False)

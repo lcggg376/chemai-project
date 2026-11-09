@@ -103,6 +103,10 @@ def create_exam(data: ExamData, session: DB, principal: ExamUser):
 @router.put("/exams/{paper_id}")
 def update_exam(paper_id: PositiveID, data: ExamData, session: DB, principal: ExamUser):
     paper = find(session, managed_exams(principal).where(ExamPaper.paper_id == paper_id))
+    from .ocr_models import OCRPaperConfiguration
+    ocr_config = session.get(OCRPaperConfiguration, paper_id)
+    if ocr_config and ocr_config.frozen_hash and data.type != paper.type:
+        raise HTTPException(409, "OCR引用后的考试类型已冻结，请建立新试卷")
     # Changing the target class after construction would invalidate historical attempts.
     if data.class_id != paper.class_id:
         raise HTTPException(409, "不能修改已有试卷的班级归属")

@@ -10,6 +10,8 @@ __pycache__/
 *.db
 *.db-wal
 *.db-shm
+chemai-backend/data/ocr-private/
+qa-artifacts/
 
 # Downloaded development tools, unpacked upstream source, and verification output.
 .tools/

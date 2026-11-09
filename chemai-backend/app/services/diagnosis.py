@@ -277,7 +277,7 @@ def snapshot_for(session, answer, principal):
             if len(option['text'])>2000:option['text']=option['text'][:2000];truncated=True
     tags=set(question['knowledge_points']);history=[];previous_correct=0
     previous=session.scalars(select(StudentAnswer).join(ExamRecord).join(ExamPaper).where(
-        ExamRecord.student_id==record.student_id,ExamRecord.taken_at<record.taken_at,
+        ExamRecord.student_id==record.student_id,ExamRecord.taken_at<record.taken_at,ExamRecord.completed_at.is_not(None),
         ExamPaper.paper_id.in_(managed_exams(principal).with_only_columns(ExamPaper.paper_id))).order_by(ExamRecord.taken_at.desc(),StudentAnswer.answer_id.desc())).all()
     for old in previous:
         if not tags.intersection(old.paper_question.snapshot['knowledge_points']):continue

@@ -1,0 +1,33 @@
+{
+  "mode": "synthetic-provider-fixtures",
+  "flows": [
+    {
+      "flow": "teacher-confirmed-publication",
+      "batch_id": "7",
+      "recordsAdded": 1,
+      "score": 17,
+      "max_score": 24
+    },
+    {
+      "flow": "refresh-and-narrow-layout",
+      "overflow": false
+    },
+    {
+      "flow": "pdf-dual-provider-and-import",
+      "batch_id": "8",
+      "question_id": 7,
+      "source_pages": 2
+    },
+    {
+      "flow": "dashboard-consumes-formal-score",
+      "percentage": "70.8%"
+    },
+    {
+      "flow": "unconfigured-provider-manual-publication",
+      "batch_id": "1",
+      "ocrCalls": 0,
+      "llmCalls": 0
+    }
+  ],
+  "pageErrors": []
+}

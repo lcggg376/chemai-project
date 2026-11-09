@@ -76,10 +76,13 @@ class ClassEvidence:
                 joinedload(ExamRecord.paper).selectinload(ExamPaper.items),
                 selectinload(ExamRecord.answers))).all()
         diagnosis_ids, diagnosis_fingerprints = {}, {}
+        from .exam_evidence import times
+        event_times = times(db, records)
         for record in records:
             if record.student_id not in self.by_student:
                 continue
             paper, answers = record.paper, {a.item_id: a for a in record.answers}
+            event_time = event_times[record.record_id]
             source = 'legacy_practice' if paper.type == 'practice' else 'exam'
             valid = bool(paper.items) and len(answers) == len(paper.items) and record.completed_at is not None
             candidates = []
@@ -90,19 +93,19 @@ class ClassEvidence:
                     continue
                 fingerprint = digest([answer.student_answer, answer.is_correct, str(answer.score), item.snapshot])
                 row = self.row(f'exam:{answer.answer_id}', record.student_id, source, item.snapshot,
-                               answer.score, item.max_score, record.completed_at, fingerprint)
+                               answer.score, item.max_score, event_time, fingerprint)
                 candidates.append(row)
                 diagnosis_ids[answer.answer_id] = record.student_id
                 diagnosis_fingerprints[answer.answer_id] = fingerprint
-            if record.completed_at and record.completed_at <= self.now and valid:
+            if event_time and event_time <= self.now and valid:
                 self.rows.extend(candidates)
                 self.records.append(self.record(f'exam:{record.record_id}', record.student_id, source,
-                    paper.name, record.completed_at, candidates, paper_id=paper.paper_id,
+                    paper.name, event_time, candidates, paper_id=paper.paper_id,
                     attempt_number=record.attempt_number))
             elif record.completed_at:
                 self.quality['invalid_or_future_exam'] += 1
             self.activities.append({'key': f'exam:{record.record_id}', 'student_id': record.student_id,
-                'source': source, 'title': paper.name, 'time': record.completed_at or record.taken_at,
+                'source': source, 'title': paper.name, 'time': event_time or record.taken_at,
                 'state': 'confirmed' if valid else 'incomplete', 'sample_count': len(candidates) if valid else 0})
         practices = db.execute(select(PracticeSession, PracticeItem, PracticeAnswer).outerjoin(
             PracticeItem, PracticeItem.session_id == PracticeSession.session_id).outerjoin(
@@ -306,6 +309,8 @@ def last_activity(db, student, now):
     values = [student.last_practice_at]
     values.append(db.scalar(select(func.max(PracticeAnswer.submitted_at)).join(PracticeItem).join(
         PracticeSession).where(PracticeSession.student_id == student.student_id, PracticeAnswer.submitted_at <= now)))
-    values.append(db.scalar(select(func.max(ExamRecord.completed_at)).where(
-        ExamRecord.student_id == student.student_id, ExamRecord.completed_at <= now)))
+    from .exam_evidence import time_expression
+    exam_time = time_expression()
+    values.append(db.scalar(select(func.max(exam_time)).where(
+        ExamRecord.student_id == student.student_id, ExamRecord.completed_at.is_not(None), exam_time <= now)))
     return max((v for v in values if v is not None and v <= now), default=None)

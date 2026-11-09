@@ -123,8 +123,10 @@ def evidence(db, student_id, teacher_id):
         ExamPaperQuestion, ExamPaperQuestion.item_id == StudentAnswer.item_id).where(
         ExamRecord.student_id == student_id, ExamPaper.teacher_id == teacher_id,
         ExamRecord.completed_at.is_not(None))).all()
+    from .exam_evidence import times
+    event_times = times(db, [record for _, _, record in exams])
     for answer, item, record in exams:
-        rows.append({'key': f'exam:{answer.answer_id}', 'question_id': item.question_id, 'time': record.completed_at,
+        rows.append({'key': f'exam:{answer.answer_id}', 'question_id': item.question_id, 'time': event_times[record.record_id],
                      'correct': answer.is_correct, 'tags': item.snapshot.get('knowledge_points', [])})
     practice = db.execute(select(PracticeAnswer, PracticeItem).join(
         PracticeItem, PracticeItem.item_id == PracticeAnswer.item_id).join(
