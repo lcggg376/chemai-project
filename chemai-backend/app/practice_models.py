@@ -49,7 +49,8 @@ class PracticeSession(Base):
 
 class PracticeItem(Base):
     __tablename__ = 'practice_items'
-    __table_args__ = (UniqueConstraint('session_id', 'position'), UniqueConstraint('session_id', 'question_id'))
+    __table_args__ = (UniqueConstraint('session_id', 'position', name='uq_practice_items_session_id_position'),
+                     UniqueConstraint('session_id', 'question_id', name='uq_practice_items_session_id_question_id'))
     item_id: Mapped[int] = mapped_column(primary_key=True)
     session_id: Mapped[int] = mapped_column(ForeignKey('practice_sessions.session_id'), index=True)
     question_id: Mapped[int] = mapped_column(ForeignKey('questions.question_id', ondelete='RESTRICT'))

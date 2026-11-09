@@ -20,7 +20,7 @@ from test_auth import seeded, settings, login
 
 @pytest.fixture
 def client(engine,seeded,settings):
-    with TestClient(create_app(settings,engine,diagnosis_worker=False)) as c:
+    with TestClient(create_app(settings,engine,diagnosis_worker=False,warning_worker=False)) as c:
         yield c
 
 
@@ -202,7 +202,7 @@ def test_automatic_23_answers_and_five_call_limit(engine,seeded,settings,monkeyp
                 snapshot={'content':q.content,'question_type':'fill_blank','options':None,'answer':'标准','analysis':None,'knowledge_points':['化学式']})
             s.add(item);s.flush();s.add(StudentAnswer(record=record,paper_question=item,student_answer='错误',is_correct=False,score=0))
         s.commit()
-    with TestClient(create_app(settings,engine)) as c:
+    with TestClient(create_app(settings,engine,warning_worker=False)) as c:
         h=login(c,'student');job=c.post(f'/api/diagnosis/records/{rid}/complete',json={},headers=h).json()
         for _ in range(250):
             data=c.get('/api/diagnosis/jobs/'+str(job['job_id']),headers=h).json()
@@ -412,7 +412,7 @@ def test_worker_recovers_expired_persistent_job(engine,seeded,settings,monkeypat
     with Session(engine) as s:
         r=s.get(ExamRecord,rid);j=service.enqueue(s,r);j.state='running';j.token='dead-worker';j.lease_until=utcnow()-timedelta(seconds=10);s.commit();jid=j.job_id
     monkeypatch.setattr(service,'call_model',lambda s:({'reason_type':'concept','confidence':.9,'reasoning':'重启恢复','suggestion':'复习'},None))
-    with TestClient(create_app(settings,engine)) as c:
+    with TestClient(create_app(settings,engine,warning_worker=False)) as c:
         h=login(c)
         for _ in range(100):
             data=c.get('/api/diagnosis/jobs/'+str(jid),headers=h).json()

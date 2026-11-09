@@ -587,3 +587,4 @@ def validate_domain(session, flush_context, instances):
 # Register the independent practice domain for migrations and metadata.
 from . import practice_models  # noqa: E402,F401
 from . import review_models  # noqa: E402,F401
+from . import analytics_models  # noqa: E402,F401

@@ -191,3 +191,5 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/students/1/learning-summary' -
 
 
 间隔复习与错题强化入口为 `/review`、`/wrong`，需迁移至0006；规则、接口、停服备份与隔离验收见 [spaced-review.md](docs/spaced-review.md)。
+
+教师学情面板入口为 `/dashboard`，汇总API为 `/api/dashboard/`，预警中心为 `/warnings`。支持知识点得分率热力图、最近5场考试平均分、连续两场低于60%高亮及四类预警日检和处理闭环；需显式迁移至0007。统计口径、接口、部署和隔离演示见 [dashboard.md](docs/dashboard.md)。

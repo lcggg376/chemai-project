@@ -15,6 +15,7 @@ PUBLIC_ENDPOINTS = frozenset({
     ("GET", "/workbench"),
     ("GET", "/exam-banks"),
     ("GET", "/diagnosis"),
+    ("GET", "/dashboard"), ("GET", "/warnings"),
     ("GET", "/practice"),
     ("GET", "/practice/manage"),
     ("GET", "/wrong"), ("GET", "/review"),

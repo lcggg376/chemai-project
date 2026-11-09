@@ -55,3 +55,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 间隔复习与错题强化进度
 
 新增学生 `/wrong`、`/review` 与 `/wrong/training/{session_id}`；核心 `app/services/spaced_review.py`。依用户最新确认：新错题立即可复习，正确后间隔按1/3/7/14/30天推进，错误回退一档并清零连续正确，连续3次正式满分提前结束并移至已掌握历史。支持站内到期角标、隐藏答案逐题重答、草稿恢复、手动掌握、3道同知识点同难度同题型AI变式全对自动掌握；四题型、题目审核、教师复核、持久任务和知识证据复用原链路。成绩改分按事件重放，旧轮迟到结果不覆盖后续掌握或新错误；已完成考试在现有完成入口同步错题。新增兼容迁移0006，正常业务库未自动升级；使用、停服备份及隔离模拟AI演示见 `chemai-backend/docs/spaced-review.md`，验收见 `openspec/changes/add-spaced-review-and-wrong-question-training/verification.md`。本期不含每日自动练习、家长推送或完整考试/OCR。
+
+## 学情分析与预警进度
+
+新增教师 `/dashboard`、汇总 `/api/dashboard/` 及 `/warnings`，核心为 `app/services/learning_analytics.py`、`app/services/early_warning.py`。按来源统计正式考试/练习/复习/强化，提供知识点得分率热力图、学生下钻及Chart.js最近5场百分制平均分。最近两场不同考试均严格低于60%即时高亮，并加入第四类预警；原连续未作答、成绩下滑、高错题率规则保留，每日00:00 UTC（北京时间08:00）检查，也可手动检查。无最低题量、无冷却期，仅待处理去重，支持处理审计、改分依据解除和持久任务恢复。新增兼容迁移0007，正常业务库未自动升级；部署和全新隔离演示见 `chemai-backend/docs/dashboard.md`，验收见 `openspec/changes/add-learning-analytics-and-early-warning/verification.md`。本期不含跨班对比、PDF或家长通知。

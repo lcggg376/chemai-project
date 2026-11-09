@@ -11,7 +11,7 @@ from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
 from app.middleware.auth import AuthMiddleware
 
-def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True):
+def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None):
     @asynccontextmanager
     async def lifespan(application):
         application.state.auth_settings = settings or AuthSettings.from_env()
@@ -26,9 +26,16 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         application.state.practice_worker = PracticeWorker(application.state.session_factory) if practice_worker else None
         if application.state.practice_worker:
             application.state.practice_worker.start()
+        from app.services.early_warning import WarningWorker
+        enabled = (diagnosis_worker or practice_worker) if warning_worker is None else warning_worker
+        application.state.warning_worker = WarningWorker(application.state.session_factory) if enabled else None
+        if application.state.warning_worker:
+            application.state.warning_worker.start()
         try:
             yield
         finally:
+            if application.state.warning_worker:
+                application.state.warning_worker.stop()
             if application.state.practice_worker:
                 application.state.practice_worker.stop()
             if application.state.diagnosis_worker:
@@ -49,11 +56,16 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     application.include_router(practice_router)
     from app.review_api import router as review_router
     application.include_router(review_router)
+    from app.dashboard_api import router as dashboard_router, warning_router
+    application.include_router(dashboard_router)
+    application.include_router(warning_router)
     from app.banks import router as banks_router
     application.include_router(banks_router, prefix="/api/banks")
     application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)
     frontend = Path(__file__).resolve().parent.parent / "chemai-frontend" / "dist"
     @application.get("/exam-banks", include_in_schema=False)
+    @application.get("/dashboard", include_in_schema=False)
+    @application.get("/warnings", include_in_schema=False)
     @application.get("/practice", include_in_schema=False)
     @application.get("/practice/manage", include_in_schema=False)
     @application.get("/review", include_in_schema=False)

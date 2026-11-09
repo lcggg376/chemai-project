@@ -72,7 +72,7 @@ def settings():
 
 @pytest.fixture
 def client(engine, seeded, settings):
-    with TestClient(create_app(settings, engine)) as client:
+    with TestClient(create_app(settings, engine, warning_worker=False)) as client:
         yield client
 
 
@@ -303,7 +303,7 @@ def test_cli_provisioning_and_conflicts(engine, monkeypatch, capsys):
     assert cli.main(["class", "--grade-id", "2", "--name", "一班"]) == 0
     assert cli.main(["teach", "--teacher-id", "1", "--class-id", "2"]) == 1
     assert cli.main(["teach", "--teacher-id", "1", "--class-id", "1"]) == 0
-    with TestClient(create_app(AuthSettings(secrets.token_hex(32)), engine)) as client:
+    with TestClient(create_app(AuthSettings(secrets.token_hex(32)), engine, warning_worker=False)) as client:
         for role in ("teacher", "student", "parent"):
             headers = login(client, role)
             assert client.get("/api/auth/me", headers=headers).json()["role"] == role

@@ -1,5 +1,6 @@
 import pytest
 from alembic import command, op
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text, select
 from sqlalchemy.orm import Session
 
@@ -72,7 +73,7 @@ def test_downgrade_refuses_unrepresentable_state(tmp_path, mode):
         command.downgrade(config, '0002')
     assert snapshot(engine) == before
     with engine.connect() as c:
-        assert c.scalar(text('SELECT version_num FROM alembic_version')) == '0006'
+        assert c.scalar(text('SELECT version_num FROM alembic_version')) == ScriptDirectory.from_config(config).get_current_head()
 
 
 def test_upgrade_failure_rolls_back(tmp_path, monkeypatch):
