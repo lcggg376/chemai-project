@@ -20,6 +20,14 @@ function navigation(event){if(saving.value||!canLeave())event.preventDefault();e
 function beforeUnload(event){if(note.value||saving.value){event.preventDefault();event.returnValue=''}}
 function close(){if(saving.value||!canLeave())return;selected.value=null;note.value='';processError.value='';++detailVersion}
 function studentDetail(obj){if(selected.value&&!canLeave())return;selected.value=null;note.value='';student.value={classId:obj.class_id,studentId:obj.student_id}}
+function saveStudentLocation(){
+  if(!alive)return
+  const params=new URLSearchParams(location.search)
+  if(student.value){params.set('student_class_id',student.value.classId);params.set('student_id',student.value.studentId)}
+  else{params.delete('student_class_id');params.delete('student_id')}
+  history.replaceState(history.state,'','/warnings'+(params.size?'?'+params:''))
+}
+watch(student,saveStudentLocation)
 async function loadSummary(current=version){
   summaryError.value=''
   try{const result=await props.api(classId.value?`/warning/class/${classId.value}/summary`:'/warning/summary');if(alive&&current===version)summary.value=result}
@@ -75,7 +83,7 @@ async function retryRun(run){
 }
 watch([classId,type,level,status],()=>{page.value=0;load()})
 watch(page,load)
-onMounted(async()=>{window.addEventListener('practice-navigation',navigation);window.addEventListener('beforeunload',beforeUnload);try{classes.value=(await props.api('/dashboard/classes')).items;await load()}catch(e){error.value=e.message}})
+onMounted(async()=>{window.addEventListener('practice-navigation',navigation);window.addEventListener('beforeunload',beforeUnload);try{classes.value=(await props.api('/dashboard/classes')).items;if(!alive)return;const params=new URLSearchParams(location.search),c=Number(params.get('student_class_id')),s=Number(params.get('student_id'));if(Number.isSafeInteger(c)&&c>0&&Number.isSafeInteger(s)&&s>0&&classes.value.some(x=>x.class_id===c))student.value={classId:c,studentId:s};else saveStudentLocation();await load()}catch(e){error.value=e.message}})
 onBeforeUnmount(()=>{alive=false;++version;++detailVersion;++checkVersion;clearTimeout(timer);window.removeEventListener('practice-navigation',navigation);window.removeEventListener('beforeunload',beforeUnload)})
 </script>
 <template>
