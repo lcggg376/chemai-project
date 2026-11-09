@@ -33,7 +33,7 @@ function questionPayload(value){return {...value,options:value.question_type==='
 function localTime(value){const date=value?new Date(value):new Date();return new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,16)}
 function touch(){dirty.value=true}
 function leave(){if(!dirty.value)return true;if(!window.confirm('当前有未保存的修改，放弃并继续？'))return false;dirty.value=false;return true}
-function navigation(event){if(busy.value||chatBusy.value||!leave())event.preventDefault()}
+function navigation(event){if(busy.value||chatBusy.value||!leave()){event.preventDefault();nextTick(()=>{if(alive&&batch.value)locationState()})}}
 function beforeUnload(event){if(dirty.value||uploading.value){event.preventDefault();event.returnValue=''}}
 function locationState(){const params=new URLSearchParams();if(batch.value)params.set('batch',batch.value.batch_id);if(sheetId.value)params.set('sheet',sheetId.value);history.replaceState({tab:'ocr'},'','/ocr-grading'+(params.size?'?'+params:''))}
 function revokePreview(){if(previewUrl.value)URL.revokeObjectURL(previewUrl.value);previewUrl.value='';previewPage=null}
