@@ -28,7 +28,7 @@ def test_token_generation_claims_signature_and_roundtrip(monkeypatch, token_sett
     token = auth.create_access_token(123, token_settings)
     claims = jwt.decode(token, token_settings.secret_key, algorithms=["HS256"])
     assert jwt.get_unverified_header(token)["alg"] == "HS256"
-    assert claims == {"sub": "123", "iat": now, "exp": now + 300}
+    assert claims == {"sub": "123", "iat": now, "exp": now + 300, "ver": 0}
     assert auth.decode_access_token(token, token_settings) == 123
     # The exact claim set excludes role, credentials and student personal data.
     assert token_settings.secret_key not in repr(token_settings)

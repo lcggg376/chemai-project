@@ -64,3 +64,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 答题卡OCR批改进度
 
 新增教师 `/ocr-grading`（兼容 `/ocr`、`/ocr/grading`），核心 `app/services/ocr_pipeline.py`，API `/api/ocr`。按最新确认支持MinerU 4.x隔离CLI优先解析PDF、百度doc_analysis图片/逐页兜底及公式识别请求；四题型建议批改、最小试卷配置、学生页组及实际考试时间确认、逐题复核后幂等原子入库、成绩修订审计、诊断/错题/知识掌握/学情联动，另含试卷导入本人题库与三个受限工具的专用Agent确认卡。新增兼容迁移0008，仅在隔离库验收，未升级正常业务库。百度凭证由后端.env读取，不硬编码；缺配置/模型真实报错，不伪造降级或把OCR失败判错。使用、私有文件与部署见 `chemai-backend/docs/ocr-grading.md`；验收见 `openspec/changes/add-answer-sheet-ocr-grading/verification.md`。
+
+## 学生端六页进度
+
+新增独立Vue学生壳 `/student/login` 及首页、我的考试、自适应练习、错题复习、学情报告、个人设置六页，四栏为首页／练习／错题／我的。保留既有学生路由兼容；AI助教和七日个人计划为二级功能，复习从错题和我的进入。新增 `/api/student/*` 本人正式证据报告、冻结考试详情、持久SSE助教与私有照片确认、计划预览激活及真实会话进度；改密递增token_version撤销旧令牌，六位字母数字短期邀请由已有家长在 `/family/connect` 兑换并可即时撤销。原练习／复习／教师复核算法保持。兼容迁移0009只在隔离库验证，正常业务库未升级；使用见 `chemai-backend/docs/student-portal.md`，验收与真实供应商边界见 `openspec/changes/add-student-six-page-experience/verification.md`。

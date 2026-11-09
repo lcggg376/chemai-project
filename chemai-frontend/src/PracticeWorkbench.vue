@@ -1,8 +1,11 @@
 <script setup>
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import {dialogFocus as vDialogFocus} from './dialogFocus.js'
 import { render } from './formula.js'
 const props = defineProps({api:Function,user:Object,initialSessionId:Number,embedded:Boolean})
 const emit = defineEmits(['close','updated'])
+const studentPortal=()=>props.user.role==='student'&&location.pathname.startsWith('/student/')
+const leaveDialog=ref(false);let leaveAction=null
 const busy=ref(false),error=ref(''),notice=ref(''),contexts=ref({teachers:[],students:[]})
 const assignments=ref([]),assignmentPage=ref(0),assignmentTotal=ref(0),history=ref([]),historyTotal=ref(0),page=ref(0),filter=ref(''),studentFilter=ref(''),classFilter=ref(''),reviewOnly=ref(false)
 const teacherId=ref(''),topics=ref(''),types=ref(['choice']),count=ref(10),selectedStudents=ref([]),preview=ref(null)
@@ -17,11 +20,12 @@ const allowedTopics=computed(()=>selectedTeacher.value?.knowledge_points||[])
 const hasWork=computed(()=>current.value?.jobs.some(j=>['pending','running'].includes(j.state)))
 const classIds=computed(()=>[...new Set(contexts.value.students.map(s=>s.class_id))])
 const key=()=>crypto.randomUUID()
-let creationKey=key(),publicationKey=key(),timer,live=true,loadVersion=0
+let initialized=false;let creationKey=key(),publicationKey=key(),timer,live=true,loadVersion=0
 const request=(path,method='GET',body)=>props.api('/practice'+path,{method,...(body!==undefined?{body:JSON.stringify(body)}:{})})
 async function act(fn){if(busy.value)return;busy.value=true;error.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
 function config(){return {knowledge_points:topics.value.split(/[,，、\n]/).map(s=>s.trim()).filter(Boolean),question_types:types.value,target_count:Number(count.value)}}
 function update(data){
+ if(!live)return
  const oldId=item.value?.item_id
  const advance=!!current.value&&data.items.length>current.value.items.length&&position.value===current.value.items.length-1
  current.value=data
@@ -29,6 +33,7 @@ function update(data){
  const found=data.items.findIndex(i=>i.item_id===oldId)
  position.value=advance?data.items.length-1:found>=0?found:Math.max(0,data.items.length-1)
  if(!dirty.value)loadText()
+ if(studentPortal())persistLocation()
  for(const i of data.items){if(scores.value[i.answer_id]===undefined)scores.value[i.answer_id]=i.score??i.ai_score??0}
 }
 function loadText(){text.value=item.value?.response?.answer||'';process.value=item.value?.response?.process||'';dirty.value=false;submitKey.value=''}
@@ -39,7 +44,7 @@ async function load(){
  if(!live||version!==loadVersion)return
  assignments.value=a.items;assignmentTotal.value=a.total;history.value=h.items;historyTotal.value=h.total
 }
-async function open(data){if(!canLeave())return;dirty.value=false;current.value=null;update(data);sessionStorage.setItem('chemai_practice_'+props.user.account_id,String(data.session_id));await loadMastery()}
+async function open(data){if(!live||!canLeave())return;dirty.value=false;current.value=null;update(data);sessionStorage.setItem('chemai_practice_'+props.user.account_id,String(data.session_id));await loadMastery()}
 async function loadMastery(){if(!current.value)return;const id=current.value.session_id;const data=await request('/mastery/'+current.value.student_id+'?teacher_id='+current.value.teacher_id);if(live&&current.value?.session_id===id)mastery.value=data}
 async function begin(){await act(async()=>{const data=await request('/sessions','POST',{...config(),teacher_id:Number(teacherId.value),request_key:creationKey});creationKey=key();await open(data)})}
 async function startAssignment(id){await act(async()=>open(await request('/assignments/'+id+'/start','POST')))}
@@ -54,7 +59,7 @@ async function send(){await act(async()=>{
  update(await request('/items/'+item.value.item_id+'/submit','POST',{answer:text.value,process:process.value,expected_revision:current.value.revision,draft_revision:item.value.draft_revision,request_key:submitKey.value}))
  dirty.value=false;await loadMastery()
 })}
-async function move(delta){await act(async()=>{await saveDraft();position.value+=delta;loadText()})}
+async function move(delta){await act(async()=>{await saveDraft();if(!live)return;position.value+=delta;loadText();persistLocation()})}
 async function next(){await act(async()=>{
  await saveDraft();update(await request('/sessions/'+current.value.session_id+'/next','POST',{expected_revision:current.value.revision}))
 })}
@@ -62,7 +67,7 @@ async function finish(){if(!window.confirm('结束本次练习？已提交答案
  update(await request('/sessions/'+current.value.session_id+'/finish','POST',{expected_revision:current.value.revision}));dirty.value=false;loadText();await load();await loadMastery()
 })}
 function canLeave(){return !dirty.value||window.confirm('答案尚未同步，确认放弃未同步内容并离开？')}
-async function back(){if(!canLeave())return;dirty.value=false;current.value=null;sessionStorage.removeItem('chemai_practice_'+props.user.account_id);if(props.embedded){emit('close');return}await act(load)}
+async function back(){if(dirty.value&&studentPortal()){leaveAction=back;leaveDialog.value=true;return}if(!canLeave())return;dirty.value=false;current.value=null;sessionStorage.removeItem('chemai_practice_'+props.user.account_id);if(props.embedded){emit('close');return}if(studentPortal())window.dispatchEvent(new Event('student-practice-close'));await act(load)}
 async function refresh(){await act(async()=>{if(current.value){update(await request('/sessions/'+current.value.session_id));await loadMastery()}else if(props.initialSessionId)await open(await request('/sessions/'+props.initialSessionId));else await load()})}
 async function makePreview(){await act(async()=>{
  const key=publicationKey
@@ -78,22 +83,29 @@ async function review(i){await act(async()=>{
 async function reject(j){await act(async()=>update(await request('/jobs/'+j.job_id+'/reject','POST',{confirm:false,reason:approvalReasons.value[j.job_id]||''})))}
 async function approve(j){await act(async()=>update(await request('/jobs/'+j.job_id+'/approve','POST',{confirm:true,reason:approvalReasons.value[j.job_id]||''})))}
 async function retry(j){await act(async()=>update(await request('/jobs/'+j.job_id+'/retry','POST')))}
-function navigation(e){if(!canLeave())e.preventDefault()}
+function navigation(e){if(!dirty.value)return;if(e.detail?.proceed){e.preventDefault();leaveAction=e.detail.proceed;leaveDialog.value=true}else if(!canLeave())e.preventDefault()}
+async function leave(save){if(save){await act(saveDraft);if(dirty.value)return}else dirty.value=false;const action=leaveAction;leaveDialog.value=false;leaveAction=null;action?.()}
+function persistLocation(){if(!live||!studentPortal()||props.embedded)return;const q=new URLSearchParams(location.search);q.set('page',String(page.value+1));q.set('assignment_page',String(assignmentPage.value+1));if(filter.value)q.set('state',filter.value);else q.delete('state');if(current.value)q.set('question',String(position.value+1));else q.delete('question');window.history.replaceState({...window.history.state},'',location.pathname+'?'+q);window.dispatchEvent(new Event('student-location'))}
+
 function beforeUnload(e){if(dirty.value){e.preventDefault();e.returnValue=''}}
 watch([topics,types,count,selectedStudents],()=>{preview.value=null;publicationKey=key();creationKey=key()},{deep:true})
 watch(teacherId,()=>{creationKey=key();if(!isTeacher.value&&!topics.value)topics.value=(selectedTeacher.value?.weak_knowledge_points||[]).join('，')})
-watch([page,assignmentPage],()=>{if(live)load().catch(e=>error.value=e.message)})
-watch([filter,studentFilter,classFilter,reviewOnly],()=>{page.value=0;if(live)load().catch(e=>error.value=e.message)})
+watch([page,assignmentPage],()=>{if(!initialized)return;persistLocation();if(live)load().catch(e=>error.value=e.message)})
+watch([filter,studentFilter,classFilter,reviewOnly],()=>{if(!initialized)return;page.value=0;persistLocation();if(live)load().catch(e=>error.value=e.message)})
+watch(()=>props.initialSessionId,async id=>{if(!live||!studentPortal()||props.embedded)return;if(id&&current.value?.session_id!==id)await act(async()=>open(await request('/sessions/'+id)));else if(!id&&current.value){current.value=null;dirty.value=false;await act(load)}})
 onMounted(async()=>{
  window.addEventListener('beforeunload',beforeUnload);window.addEventListener('practice-navigation',navigation)
  await act(async()=>{
   contexts.value=await request('/contexts');teacherId.value=contexts.value.teachers[0]?.teacher_id||''
   const prefill=new URLSearchParams(location.search);topics.value=prefill.get('kp')||''
+  if(studentPortal()){page.value=Math.max(0,Number(prefill.get('page')||1)-1);assignmentPage.value=Math.max(0,Number(prefill.get('assignment_page')||1)-1);filter.value=prefill.get('state')||''}
   if(prefill.get('student_id'))selectedStudents.value=[Number(prefill.get('student_id'))]
   await load()
-  const saved=props.initialSessionId||sessionStorage.getItem('chemai_practice_'+props.user.account_id)
+  const saved=props.initialSessionId||(!studentPortal()&&sessionStorage.getItem('chemai_practice_'+props.user.account_id))
   if(saved)try{await open(await request('/sessions/'+saved))}catch(e){sessionStorage.removeItem('chemai_practice_'+props.user.account_id);if(props.initialSessionId)throw e}
+  if(studentPortal()&&current.value&&prefill.get('question')){position.value=Math.min(current.value.items.length-1,Number(prefill.get('question'))-1);loadText();persistLocation()}
  })
+ initialized=true
  timer=setInterval(async()=>{
   if(!live||busy.value||!current.value||dirty.value)return
   const awaitingAnswer=current.value.items.some(i=>i.submitted&&i.state!=='confirmed')
@@ -108,6 +120,7 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
 
 <template>
 <section class="practice" :aria-busy="busy">
+ <div v-if="leaveDialog" class="practice-leave-mask"><section v-dialog-focus role="dialog" aria-modal="true" aria-label="离开练习前保存" class="practice-leave-dialog"><h2>答案还没同步</h2><p>保存草稿后再离开，下次可以接着做。</p><p v-if="error" role="alert" class="error">{{error}}</p><button class="primary" :disabled="busy" @click="leave(true)">保存草稿并离开</button><button class="secondary" :disabled="busy" @click="leave(false)">放弃未同步内容</button><button class="secondary" :disabled="busy" @click="leaveDialog=false;leaveAction=null">继续编辑</button></section></div>
  <p v-if="error" class="error" role="alert">{{error}} <button class="text-button" :disabled="busy" @click="refresh">刷新状态</button></p>
  <p v-if="notice" class="practice-note" role="status">{{notice}}</p>
  <div class="practice-toolbar"><button v-if="current||embedded" class="secondary" :disabled="busy" @click="back">{{current?'← 练习列表':'← 返回列表'}}</button><span v-if="current" class="tag">{{states[current.state]}}</span><button class="text-button" :disabled="busy" @click="refresh">刷新</button></div>
@@ -157,6 +170,6 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
 </section>
 </template>
 
-<style scoped>
+<style scoped>.practice-leave-mask{position:fixed;inset:0;z-index:90;background:#00214766;display:grid;place-items:center;padding:20px}.practice-leave-dialog{background:white;border-radius:16px;max-width:440px;padding:24px}.practice-leave-dialog button{margin:6px}
 .practice{max-width:1000px;margin:0 auto}.practice-card{background:#fff;border:1px solid #dde3e7;border-radius:12px;padding:26px;margin-bottom:22px}.practice-card h2{font-size:21px;margin:0 0 14px}.practice-card h3{font-size:17px}.practice label{display:block;margin:14px 0;color:#273f50}.practice input:not([type=checkbox]):not([type=radio]),.practice select,.practice textarea{display:block;width:100%;margin-top:7px;padding:11px;border:1px solid #c7d1d8;border-radius:7px;font:inherit;background:white}.practice fieldset{border:1px solid #dde3e7;border-radius:7px;padding:12px}.practice fieldset.practice-answer{border:0;padding:0}.practice-check{display:inline-flex!important;gap:7px;margin:8px 15px 8px 0!important;align-items:center}.practice-row{display:flex;gap:22px;flex-wrap:wrap;margin:14px 0}.practice-row>label,.practice-row>fieldset{flex:1;min-width:140px}.practice-toolbar{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:12px 0;flex-wrap:wrap}.practice-option{display:flex!important;gap:14px;border:1px solid #ccd6df;border-radius:8px;padding:17px;cursor:pointer}.practice-option.chosen{border:2px solid #123247;background:#f0f7f7}.practice-option input{accent-color:#123247}.practice-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:18px 0}.practice-summary>div{background:#eef3f5;padding:18px;border-radius:10px}.practice-summary small,.practice-summary strong{display:block}.practice-summary strong{font-size:25px;margin-top:8px;color:#15394e}.practice-note,.practice-preview{background:#edf5f4;border-left:3px solid #287b78;padding:16px}.practice-feedback{background:#f5f7f9;border-radius:8px;padding:18px;margin-top:22px;overflow-wrap:anywhere}.practice-review{border-top:1px solid #ccd6df;margin-top:20px}.practice-stem{font-size:19px;line-height:1.9;margin:26px 0;overflow-wrap:anywhere}.practice-list-row{display:flex;align-items:center;gap:14px;justify-content:space-between;border-top:1px solid #e8edef;padding:18px 0}.practice-students{max-height:220px;overflow:auto}.practice-students label{display:inline-flex;margin:8px 15px 8px 0;gap:7px}.practice-tags{display:flex;flex-wrap:wrap;gap:6px}.sr-only{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden}.practice :deep(.katex-display){overflow-x:auto;overflow-y:hidden}.practice button:focus-visible,.practice input:focus-visible,.practice textarea:focus-visible{outline:3px solid #4a9b94;outline-offset:3px}@media(max-width:600px){.practice-card{padding:17px}.practice-summary{gap:7px}.practice-summary>div{padding:11px}.practice-summary strong{font-size:20px}.practice-list-row{align-items:flex-start;flex-wrap:wrap}.practice-row{gap:10px}.practice-stem{font-size:17px}.practice-option{padding:13px}.practice-toolbar .primary{flex-grow:1}}
 </style>

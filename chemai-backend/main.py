@@ -11,7 +11,7 @@ from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
 from app.middleware.auth import AuthMiddleware
 
-def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None, ocr_worker=None):
+def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None, ocr_worker=None, student_worker=None):
     if settings is None and engine is None:
         import os
         from dotenv import dotenv_values
@@ -42,9 +42,16 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         application.state.ocr_worker = OCRWorker(application.state.session_factory) if ocr_enabled else None
         if application.state.ocr_worker:
             application.state.ocr_worker.start()
+        from app.services.student_tasks import StudentWorker
+        student_enabled = (diagnosis_worker or practice_worker) if student_worker is None else student_worker
+        application.state.student_worker = StudentWorker(application.state.session_factory) if student_enabled else None
+        if application.state.student_worker:
+            application.state.student_worker.start()
         try:
             yield
         finally:
+            if application.state.student_worker:
+                application.state.student_worker.stop()
             if application.state.ocr_worker:
                 application.state.ocr_worker.stop()
             if application.state.warning_worker:
@@ -74,11 +81,19 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     application.include_router(warning_router)
     from app.ocr_api import router as ocr_router
     application.include_router(ocr_router)
+    from app.student_api import router as student_router, family_router
+    from app.student_learning_api import router as student_learning_router
+    application.include_router(student_router)
+    application.include_router(family_router)
+    application.include_router(student_learning_router)
     from app.banks import router as banks_router
     application.include_router(banks_router, prefix="/api/banks")
     application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)
     frontend = Path(__file__).resolve().parent.parent / "chemai-frontend" / "dist"
     @application.get("/exam-banks", include_in_schema=False)
+    @application.get("/student", include_in_schema=False)
+    @application.get("/student/{student_path:path}", include_in_schema=False)
+    @application.get("/family/connect", include_in_schema=False)
     @application.get("/ocr-grading", include_in_schema=False)
     @application.get("/ocr", include_in_schema=False)
     @application.get("/ocr/grading", include_in_schema=False)

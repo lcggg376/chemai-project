@@ -10,6 +10,7 @@ import WarningCenter from './WarningCenter.vue'
 import {defineAsyncComponent} from 'vue'
 const OCRWorkbench=defineAsyncComponent(()=>import('./OCRWorkbench.vue'))
 import {startWarningBadge} from './warningBadge.js'
+import {studentRoute} from './studentRoutes.js'
 
 import 'katex/dist/katex.min.css'
 const reviewDue=ref(0)
@@ -58,7 +59,7 @@ async function api(path, options={}) {
   return data
 }
 async function perform(fn) { if(busy.value)return; busy.value=true; error.value=''; try {await fn()} catch(e){error.value=e.message} finally{busy.value=false} }
-async function loadIdentity() { user.value=await api('/auth/me'); if(user.value.role==='teacher')await loadBanks();else if(user.value.role==='student'){dirty.value=false;if(!['practice','diagnosis','wrong','review'].includes(tab.value))tab.value='diagnosis'}else throw new Error('请使用教师或学生账号进入诊断与练习页面') }
+async function loadIdentity() { user.value=await api('/auth/me'); if(user.value.role==='teacher')await loadBanks();else if(user.value.role==='student'){dirty.value=false;if(window.location?.assign){window.location.assign(studentRoute(location.pathname+(location.search||'')).url);return}if(!['practice','diagnosis','wrong','review'].includes(tab.value))tab.value='diagnosis'}else throw new Error('请使用教师或学生账号进入诊断与练习页面') }
 async function login() { await perform(async()=>{ const data=await api('/auth/login',{method:'POST',body:new URLSearchParams({username:username.value,password:password.value})}); token.value=data.access_token;sessionStorage.setItem('chemai_token',token.value);password.value='';await loadIdentity() }) }
 async function logout() {if(!window.dispatchEvent(new Event('practice-navigation',{cancelable:true})))return;if(!await askDiscard('当前有未保存的草稿，确认退出？'))return;token.value='';user.value=null;sessionStorage.removeItem('chemai_token');rows.value=[];form.value=blank();dirty.value=false;report.value=null;editId.value=null;draftToken.value=null;generated.value=false;error.value=''}
 async function loadBanks() { let offset=0, all=[]; while(true){const data=await api('/banks?limit=100&offset='+offset);all.push(...data.items);if(all.length>=data.total)break;offset+=100}banks.value=all;if(!form.value.bank_id&&all.length)form.value.bank_id=all[0].bank_id }

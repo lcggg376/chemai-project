@@ -20,6 +20,8 @@ try {
     python -m alembic upgrade head
     if ($LASTEXITCODE -ne 0) { throw '数据库迁移失败' }
     Write-Host "出题工作台：http://127.0.0.1:$Port/workbench"
+    Write-Host "学生学习空间：http://127.0.0.1:$Port/student/login"
+    Write-Host "已有家长绑定入口：http://127.0.0.1:$Port/family/connect"
     Write-Host "题库管理：http://127.0.0.1:$Port/exam-banks"
     Write-Host "障碍诊断：http://127.0.0.1:$Port/diagnosis"
     Write-Host "自适应练习：http://127.0.0.1:$Port/practice"

@@ -70,6 +70,7 @@ class Principal:
     profile_id: int
     school_id: int | None = None
     class_id: int | None = None
+    token_version: int = 0
 
     def allows(self, permission: Permission) -> bool:
         return permission in ROLE_PERMISSIONS.get(self.role, ())
@@ -111,9 +112,9 @@ def load_principal(session: Session, account_id: int) -> Principal:
     raise unauthorized()
 
 
-def create_access_token(account_id: int, settings: AuthSettings) -> str:
+def create_access_token(account_id: int, settings: AuthSettings, token_version: int = 0) -> str:
     now = int(time.time())
-    return jwt.encode({"sub": str(account_id), "iat": now, "exp": now + settings.expire_minutes * 60},
+    return jwt.encode({"sub": str(account_id), "iat": now, "exp": now + settings.expire_minutes * 60, "ver": token_version},
                       settings.secret_key, algorithm=ALGORITHM)
 
 
@@ -135,7 +136,13 @@ def decode_access_token(token: str, settings: AuthSettings) -> int:
 def authenticate_token(token: str, settings: AuthSettings, session_factory) -> Principal:
     account_id = decode_access_token(token, settings)
     with session_factory() as session:
-        return load_principal(session, account_id)
+        principal = load_principal(session, account_id)
+        version = jwt.decode(token, settings.secret_key, algorithms=[ALGORITHM]).get('ver', 0)
+        account = session.get(Account, account_id)
+        if type(version) is not int or version != account.token_version:
+            raise unauthorized()
+        from dataclasses import replace
+        return replace(principal, token_version=version)
 
 
 def current_user(request: Request, _token=Depends(oauth2_scheme)) -> Principal:
@@ -209,7 +216,7 @@ def login(request: Request, username: Annotated[str, Form(min_length=1, max_leng
         raise unauthorized()
     load_principal(session, account.account_id)
     settings = request.app.state.auth_settings
-    return {"access_token": create_access_token(account.account_id, settings), "token_type": "bearer",
+    return {"access_token": create_access_token(account.account_id, settings, account.token_version), "token_type": "bearer",
             "expires_in": settings.expire_minutes * 60}
 
 

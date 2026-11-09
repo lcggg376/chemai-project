@@ -233,6 +233,7 @@ class Account(TimestampMixin, Base):
     account_id: Mapped[int] = mapped_column(primary_key=True)
     username: Mapped[str] = mapped_column(String(100), unique=True)
     password_hash: Mapped[str] = mapped_column(String(255))
+    token_version: Mapped[int] = mapped_column(Integer, default=0, server_default='0')
     role: Mapped[Role] = mapped_column(enum_type(Role))
     status: Mapped[AccountStatus] = mapped_column(enum_type(AccountStatus), default=AccountStatus.ACTIVE)
     teacher_id: Mapped[int | None] = mapped_column(fk("teachers.teacher_id"), unique=True)
@@ -589,3 +590,4 @@ from . import practice_models  # noqa: E402,F401
 from . import review_models  # noqa: E402,F401
 from . import analytics_models  # noqa: E402,F401
 from . import ocr_models  # noqa: E402,F401
+from . import student_models  # noqa: E402,F401

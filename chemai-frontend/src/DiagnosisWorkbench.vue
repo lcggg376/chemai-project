@@ -2,7 +2,7 @@
 import {ref,computed,watch,onMounted,onUnmounted} from 'vue'
 import {render} from './formula.js'
 import {dialogFocus as vDialogFocus} from './dialogFocus.js'
-const props=defineProps({api:{type:Function,required:true},user:{type:Object,required:true}})
+const props=defineProps({api:{type:Function,required:true},user:{type:Object,required:true},studentPortal:Boolean})
 const classes=ref([]),papers=ref([]),records=ref([]),classId=ref(''),paperId=ref(''),recordId=ref('')
 const report=ref(null),busy=ref(false),loading=ref(false),error=ref(''),notice=ref(''),dialog=ref(''),reason=ref('concept'),comment=ref(''),settings=ref({})
 const cohort=ref(null),search=ref(''),filter=ref(''),page=ref(0),historyRows=ref([])
@@ -41,7 +41,7 @@ async function loadRecords(){
  const selected=paperId.value,id=++catalogVersion;++version;++cohortVersion;clearPoll();recordId.value='';report.value=null;records.value=[];cohort.value=null;loading.value=false;error.value=''
  if(isTeacher.value&&(!classId.value||!selected))return
  try{const all=[];let offset=0;while(true){const d=await props.api('/diagnosis/records?limit=100&offset='+offset+(selected?'&paper_id='+selected:''));all.push(...d.items);if(all.length>=d.total)break;offset+=100}
- if(disposed||id!==catalogVersion)return;records.value=all;recordId.value=all[0]?.record_id||''
+ if(disposed||id!==catalogVersion)return;records.value=all;recordId.value=props.studentPortal&&all.some(r=>r.record_id===Number(new URLSearchParams(location.search).get('record_id')))?Number(new URLSearchParams(location.search).get('record_id')):all[0]?.record_id||''
  await loadCohort()
  }catch(e){if(id===catalogVersion&&!disposed)error.value=e.message}
 }
@@ -54,7 +54,7 @@ async function loadPapers(){
 }
 watch(classId,loadPapers)
 watch(paperId,loadRecords)
-watch(recordId,()=>{historyRows.value=[];loadReport()})
+watch(recordId,()=>{historyRows.value=[];if(props.studentPortal&&recordId.value){const q=new URLSearchParams(location.search);q.set('record_id',recordId.value);window.history.replaceState({...window.history.state},'',location.pathname+'?'+q);window.dispatchEvent(new Event('student-location'))}loadReport()})
 async function act(fn){if(busy.value)return;busy.value=true;error.value='';notice.value='';try{await fn()}catch(e){error.value=e.message}finally{busy.value=false}}
 async function complete(){await act(async()=>{const id=recordId.value;await props.api('/diagnosis/records/'+id+'/complete',{method:'POST',body:'{}'});notice.value='考试已完成登记，系统将自动分析全部错题。';if(recordId.value===id)await loadReport()})}
 async function retry(){await act(async()=>{await props.api('/diagnosis/jobs/'+activeJob.value.job_id+'/retry',{method:'POST',body:'{}'});await loadReport()})}
@@ -87,7 +87,7 @@ onUnmounted(()=>{disposed=true;version++;catalogVersion++;cohortVersion++;clearP
   <div v-if="!recordId&&!loading" class="empty"><template v-if="isTeacher&&(!classId||!paperId)"><h2>请先选择班级和考试</h2><p>选择后查看对应学生的诊断报告。</p></template><template v-else><h2>暂无可诊断的作答记录</h2><p>请先完成考试及判分；此页面不会生成演示成绩。</p></template></div>
   <p v-if="loading" role="status">正在读取报告…</p>
   <template v-if="report">
-   <a class="secondary" :href="(isTeacher?'/practice/manage?student_id='+report.student_id+'&':'/practice?')+'kp='+encodeURIComponent((report.knowledge_points||[]).filter(k=>k.mastery<0.6).map(k=>k.name).slice(0,3).join('，'))">{{isTeacher?'布置针对性练习':'从薄弱知识点开始练习'}} →</a>
+   <a class="secondary" :href="(isTeacher?'/practice/manage?student_id='+report.student_id+'&':(studentPortal?'/student/practice?':'/practice?'))+'kp='+encodeURIComponent((report.knowledge_points||[]).filter(k=>k.mastery<0.6).map(k=>k.name).slice(0,3).join('，'))">{{isTeacher?'布置针对性练习':'从薄弱知识点开始练习'}} →</a>
    <section class="diagnosis-card diagnosis-status">
     <div><span class="eyebrow">{{report.display_name}} · 第{{report.attempt_number}}次作答</span><h2>{{states[activeJob?.state]||'尚未生成新版诊断'}}</h2><p v-if="activeJob">已处理 {{activeJob.processed_count}} / {{activeJob.total_count}} 道错题</p><p v-if="running">系统会自动分批处理，无需逐批点击。</p></div>
     <div><button v-if="!activeJob" class="primary" :disabled="busy" @click="complete">完成登记并自动分析</button><button v-if="['failed','partial'].includes(activeJob?.state)" class="primary" :disabled="busy" @click="retry">重试失败诊断</button><button class="secondary" :disabled="busy" @click="showHistory">诊断历史</button></div>

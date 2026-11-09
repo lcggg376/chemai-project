@@ -20,6 +20,7 @@ PUBLIC_ENDPOINTS = frozenset({
     ("GET", "/practice"),
     ("GET", "/practice/manage"),
     ("GET", "/wrong"), ("GET", "/review"),
+    ("GET", "/student"), ("GET", "/student/"), ("GET", "/family/connect"),
 })
 
 
@@ -32,6 +33,7 @@ class AuthMiddleware:
             await send({"type": "websocket.close", "code": 1008})
             return
         if (scope["type"] != "http" or (scope["method"], scope["path"]) in PUBLIC_ENDPOINTS
+                or (scope['method']=='GET' and re.fullmatch(r'/student/(login|home|exams(?:/[1-9][0-9]*)?|practice(?:/sessions/[1-9][0-9]*)?|wrong(?:/training/[1-9][0-9]*)?|review|report|settings|chat|me)',scope['path']))
                 or (scope['method']=='GET' and re.fullmatch(r'/wrong/training/[1-9][0-9]*',scope['path']))
                 or (scope["method"] in {"GET", "HEAD"} and scope["path"].startswith("/assets/"))):
             await self.app(scope, receive, send)
@@ -48,13 +50,13 @@ class AuthMiddleware:
             response = JSONResponse({"detail": exc.detail}, status_code=exc.status_code, headers=exc.headers)
             await response(scope, receive, send)
             return
-        if scope['method'] == 'POST' and scope['path'] == '/api/ocr/batches':
+        if scope['method'] == 'POST' and scope['path'] in ('/api/ocr/batches', '/api/student/attachments'):
             # Bound multipart transport before Starlette spools all uploaded files.
-            maximum = 102 * 1024 * 1024
+            maximum = (6 if scope['path'] == '/api/student/attachments' else 102) * 1024 * 1024
             lengths = [value for key, value in scope['headers'] if key.lower() == b'content-length']
             try:
                 if len(lengths) > 1 or lengths and int(lengths[0]) > maximum:
-                    await JSONResponse({'detail': '上传请求体超限，单批最多100MiB材料'}, status_code=413)(scope, receive, send)
+                    await JSONResponse({'detail': '上传请求体超限，请减少材料大小'}, status_code=413)(scope, receive, send)
                     return
             except ValueError:
                 await JSONResponse({'detail': '无效请求长度'}, status_code=400)(scope, receive, send)
@@ -65,7 +67,7 @@ class AuthMiddleware:
                 message = await receive()
                 count += len(message.get('body', b''))
                 if count > maximum:
-                    raise HTTPException(413, '上传请求体超限，单批最多100MiB材料')
+                    raise HTTPException(413, '上传请求体超限，请减少材料大小')
                 return message
             await self.app(scope, bounded_receive, send)
             return
