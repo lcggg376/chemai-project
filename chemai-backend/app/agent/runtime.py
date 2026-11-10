@@ -2,6 +2,7 @@
 import json
 import threading
 import time
+from collections import Counter
 from datetime import timedelta
 from sqlalchemy import select
 from pydantic import ValidationError
@@ -79,11 +80,21 @@ def execute(factory, ident, token, stopped=lambda: False):
         messages += [{'role': m.role, 'content': m.text[:4000]} for m in reversed(history) if m.text]
         messages += [{'role': 'user', 'content': '本轮题目上下文（null表示未选择题目，请勿沿用旧题）：'+json.dumps(material, ensure_ascii=False)},
                      {'role': 'user', 'content': text}]
+        from .content_models import TutoringState
+        with factory() as db:
+            states = db.scalars(select(TutoringState).where(TutoringState.account_id == account_id,
+                TutoringState.conversation_id == cid).order_by(TutoringState.created_at.desc()).limit(5)).all()
+            messages.append({'role': 'user', 'content': '本人对话辅导状态（仅ID/版本元数据）：'+json.dumps([
+                {'tutoring_id': s.tutoring_id, 'revision': s.revision, 'subject': s.subject, 'step': s.step} for s in states])})
         tool_schemas = tools.schemas()
         used, cache, episodic = 0, {}, []
+        per_tool, canonical_text = Counter(), None
         for decision in range(6):
             budget.tick()
-            reply = model.complete(messages, tool_schemas)
+            if decision == 0 and payload.get('tool_intent') == 'summarize_session':
+                reply = {'tool_calls': [{'function': {'name': 'summarize_session', 'arguments': json.dumps({'source_kind': 'student_conversation', 'source_id': str(cid)})}}]}
+            else:
+                reply = model.complete(messages, tool_schemas)
             calls = reply.get('tool_calls')
             if not calls:
                 break
@@ -113,7 +124,13 @@ def execute(factory, ident, token, stopped=lambda: False):
                 elif result is None and used >= 4:
                     result = {'status': 'error', 'title': '调用次数已达上限', 'guidance': '请基于已有结果回复', 'result': {}}
                 elif result is None:
+                    from .tools.content_registry import TOOLS as CONTENT_TOOLS
+                    limit = CONTENT_TOOLS[name][2] if name in CONTENT_TOOLS else 4
+                    if per_tool[name] >= limit:
+                        result = {'status': 'error', 'title': '工具限次', 'guidance': '请基于已有结果回复', 'result': {}}
+                if result is None:
                     used += 1
+                    per_tool[name] += 1
                     title = tools.REGISTRY[name].title
                     emit('phase', {'phase': 'executing', 'message': '正在'+title})
                     emit('tool_call', {'name': name, 'title': title, 'step': used, 'tool_call_id': call_id})
@@ -128,6 +145,7 @@ def execute(factory, ident, token, stopped=lambda: False):
                         user = context.principal(db, account_id)
                         if ref:
                             context.resolve(db, user, ref)
+                        db.info['content_context'] = {'run_id': ident, 'check': check}
                         result = tools.execute(db, user, name, args, ref, model)
                     budget.tick()
                     with factory() as db, write_transaction(db):
@@ -144,12 +162,17 @@ def execute(factory, ident, token, stopped=lambda: False):
                     cache[hash_] = result
                     episodic.append({'name': name, 'observation': result})
                 messages.append({'role': 'tool', 'tool_call_id': call_id, 'content': json.dumps(result, ensure_ascii=False)})
-            if used >= 4:
+                canonical = result.get('result', {}).get('canonical_text')
+                if canonical and result['status'] == 'ok':
+                    canonical_text = canonical
+                    break
+            if used >= 4 or canonical_text:
                 break
         emit('phase', {'phase': 'reply', 'message': '正在整理下一步提示'})
         messages.append({'role': 'user', 'content': '现在根据实际观察回复。工具错误如实说明。仅给一个关键步骤或问题，不再调用工具。'})
         size, first = 0, None
-        for delta in model.stream(messages):
+        deltas = (canonical_text[i:i+24] for i in range(0, len(canonical_text), 24)) if canonical_text else model.stream(messages)
+        for delta in deltas:
             budget.tick()
             size += len(delta)
             if size > 8000:

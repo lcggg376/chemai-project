@@ -40,9 +40,12 @@ QUESTION_LIMITS = {name: tool.call_limit for name, tool in REGISTRY.items()}
 
 def groups():
     from .student_management import registry, LIMITS
+    from .content_registry import teacher_group, TOOLS
     for name, tool in registry(Tool).items():
         REGISTRY.setdefault(name, tool)
-    return {**QUESTION_LIMITS, **LIMITS}
+    for name, tool in teacher_group(Tool).items():
+        REGISTRY.setdefault(name, tool)
+    return {**QUESTION_LIMITS, **LIMITS, **{name: item[2] for name, item in TOOLS.items()}}
 
 
 def validate_registry():
@@ -50,7 +53,8 @@ def validate_registry():
     assert set(REGISTRY) == set(expected)
     for name, tool in REGISTRY.items():
         assert tool.call_limit == expected[name] and tool.description and callable(tool.handler)
-        expected_roles = ('Teacher', 'Tutor') if name in QUESTION_LIMITS else ('Teacher', 'Parent') if name in ('diagnose_barrier', 'weekly_report') else ('Teacher',)
+        from .content_registry import TOOLS
+        expected_roles = TOOLS[name][3] if name in TOOLS else ('Teacher', 'Tutor') if name in QUESTION_LIMITS else ('Teacher', 'Parent') if name in ('diagnose_barrier', 'weekly_report') else ('Teacher',)
         assert tool.personas == expected_roles
         assert tool.input.model_json_schema()['additionalProperties'] is False
         tool.output.model_json_schema()
@@ -96,6 +100,11 @@ def visible_observation(ctx, value):
     from .common import question_data
     from .student_management import validate_observation
     value = validate_observation(ctx, value)
+    if value and value.get('tool'):
+        from .content_registry import visible
+        data = visible(ctx, value['tool'], value.get('data'))
+        if data is None:
+            return response(value['tool'], 'not_found', error='原结果来源或授权已变化')
     if not value or value.get('tool') != 'search_exam_bank' or not value.get('data', {}).get('items'):
         return value
     value = deepcopy(value)
@@ -115,6 +124,7 @@ def execute(ctx: Context, name: str, raw: dict, call_id: str):
     """A logical run persists limits and observations across HTTP retries/restarts."""
     started = monotonic()
     groups()
+    ctx.call_id = call_id
     tool = REGISTRY.get(name)
     # Even malformed and unknown calls must not bypass the identity boundary.
     ctx.guard()

@@ -25,26 +25,22 @@ async def exchange(path, namespace, value):
 def profile(db, user):
     student = db.get(Student, user.profile_id)
     evidence = report(db, user.profile_id, 'all')
-    diagnoses = list(db.scalars(select(Diagnosis).where(Diagnosis.student_id == user.profile_id)
-                    .order_by(Diagnosis.diagnosis_id.desc()).limit(5)))
+    from ..services.agent_learning import diagnosis_history
+    summaries = diagnosis_history(db, user, user.profile_id)
     plans = list(db.scalars(select(StudentPlan).where(StudentPlan.account_id == user.account_id,
                     StudentPlan.state == 'active').order_by(StudentPlan.plan_id.desc()).limit(1)))
-    summaries = []
-    for diagnosis in diagnoses:
-        record = db.get(ExamRecord, diagnosis.record_id) if diagnosis.record_id else None
-        if record and record.student_id == user.profile_id and record.completed_at:
-            current = report_for(db, record)
-            if not current['stale']:
-                summaries.append({'diagnosis_id': diagnosis.diagnosis_id, 'record_id': record.record_id,
-                    'knowledge_points': current['knowledge_points'][:10],
-                    'profile': current['profile'], 'completed_at': record.completed_at.isoformat()})
     # Recompute current formal evidence before accepting a derived cache entry.
-    value = {'student_name': student.display_name, 'diagnosis_ids': [d.diagnosis_id for d in diagnoses],
+    value = {'student_name': student.display_name, 'diagnosis_ids': [d['diagnosis_id'] for d in summaries],
              'diagnoses': summaries,
+             'profile_schema': 'diagnosis-four-v1', 'diagnosis_profile': summaries[0]['profile'] if summaries else None,
+             'legacy_schema': 'legacy-three-v1', 'legacy_profile': student.barrier_profile,
+             'completed_practice_sessions': evidence['completed_sessions'],
              'active_plan_ids': [p.plan_id for p in plans], 'sample_count': sum(
                  v['sample_count'] for v in evidence['by_source'].values()),
              'mastery': evidence['mastery'][:30], 'updated_at': utcnow().isoformat()}
     value['basis_hash'] = digest({'evidence': evidence['basis_hash'], 'diagnosis_revision': student.diagnosis_revision,
+                                  'completed_sessions': evidence['completed_sessions'],
+                                  'student_name': student.display_name, 'legacy_profile': student.barrier_profile,
                                   'diagnoses': summaries, 'plans': [(p.plan_id, p.revision) for p in plans]})
     # Store only bounded scalar facts, no answers, drafts or private dialogue.
     for row in value['mastery']:

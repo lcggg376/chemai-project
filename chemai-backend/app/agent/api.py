@@ -1,5 +1,6 @@
 """JWT teacher tool adapter and safe provider operational metadata."""
 from fastapi import APIRouter, HTTPException, Query
+from typing import Literal
 from ..api import DB
 from ..student_api import User
 from ..services.diagnosis import write_transaction
@@ -40,9 +41,12 @@ def probe(db: DB, user: User):
 
 
 @router.get('/tools')
-def tools_catalog(db: DB, user: User):
+def tools_catalog(db: DB, user: User, persona: Literal['Teacher', 'Tutor', 'Parent'] | None = None):
     actor(db, user)
-    return {'tools': teacher_tools.catalog('Parent' if user.role == 'parent' else 'Teacher')}
+    selected = persona or ('Parent' if user.role == 'parent' else 'Teacher')
+    if selected not in (('Teacher', 'Tutor') if user.role == 'teacher' else ('Parent',)):
+        raise HTTPException(403, '工具角色与当前身份不匹配')
+    return {'tools': teacher_tools.catalog(selected)}
 
 
 @router.post('/tool-runs', status_code=201)
@@ -151,3 +155,42 @@ def students_page(data: mc.Students, db: DB, user: User):
         def guard(self):
             identity(self.db, self.user)
     return diagnostics.show_students(ReadContext(db, user, ''), data)
+
+
+def content_read_context(db, user, binding_scope=None):
+    from types import SimpleNamespace
+    from .tools.content_access import StudentContext
+    if user.role == 'student':
+        return StudentContext(db, user, None)
+    class ReadContext(Context):
+        def guard(self):
+            actor(self.db, self.user)
+            if self.user.role == 'parent':
+                if not binding_scope:
+                    raise HTTPException(404, '孩子范围不存在')
+                from ..services.parent_access import binding
+                binding(self.db, self.user, binding_scope['student_id'], binding_scope['access_epoch'], binding_scope['binding_id'])
+            return SimpleNamespace(scope=binding_scope or {}, persona='Parent' if self.user.role == 'parent' else 'Teacher')
+    return ReadContext(db, user, '')
+
+
+@router.get('/session-summaries/{content_id}')
+def session_summary(content_id: str, db: DB, user: User):
+    from .tools.memory_reports import read_summary
+    return read_summary(content_read_context(db, user), content_id)
+
+
+@router.get('/content-previews/{content_id}')
+def content_preview(content_id: str, db: DB, user: User):
+    from .content_models import ContentPreview
+    from .tools.memory_reports import read_preview
+    row = db.get(ContentPreview, content_id)
+    if not row or row.account_id != user.account_id:
+        raise HTTPException(404, '预览不存在')
+    return read_preview(content_read_context(db, user, row.source['scope'].get('binding')), content_id)
+
+
+@router.get('/tutoring-states/{tutoring_id}')
+def tutoring_state(tutoring_id: str, db: DB, user: User):
+    from .tools.tutoring import read_state
+    return read_state(content_read_context(db, user), tutoring_id)

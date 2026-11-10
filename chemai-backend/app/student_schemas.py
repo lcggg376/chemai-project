@@ -43,6 +43,7 @@ class Send(Strict):
     request_key: Key
     attachment_id: ID | None = None
     learning_context: LearningContext | None = None
+    tool_intent: Literal['summarize_session'] | None = None
 
 
 class AttachmentEdit(Version):

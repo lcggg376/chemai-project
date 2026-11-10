@@ -132,24 +132,9 @@ def interpret(facts, provider):
         raise ValueError('invalid_interpretation')
     if any(word in obj.summary+obj.detail+obj.advice for word in ('差生', '全班排名', '落后于其他')):
         raise ValueError('invalid_interpretation')
-    # Reject unsupported explicit numeric claims in the factual paragraphs.
-    # Advice may suggest a new duration/count; it is not a historical fact.
-    percentages, counts, scores = set(), {facts['practice_count']}, set()
-    metrics = list(facts['by_source'].values())+facts['mastery']
-    for pair in facts['comparisons'].values():
-        metrics += [pair['current'], pair['previous']]
-    for m in metrics:
-        counts.update(m.get(k, 0) for k in ('sample_count', 'correct_count'))
-        for k in ('accuracy', 'score_rate'):
-            if m.get(k) is not None:
-                percentages.update((round(float(m[k])*100), round(float(m[k])*100, 1)))
-        scores.update(float(m[k]) for k in ('score', 'max_score') if m.get(k) is not None)
-    allowed = {'%': percentages, '题': counts, '道题': counts,
-        '天': {facts['learning_days'], facts['streak']}, '分': scores,
-        '分钟': {facts['active_minutes']} if facts['active_minutes'] is not None else set()}
-    for value, unit in re.findall(r'(\d+(?:\.\d+)?)\s*(%|道?题|天|分钟|分)', obj.summary+obj.detail):
-        if float(value) not in allowed[unit]:
-            raise ValueError('invalid_interpretation')
+    from .report_validation import validate_claims
+    # Advice can suggest future counts; only factual paragraphs are numerically checked.
+    validate_claims(obj.summary+obj.detail, facts)
     return obj.model_dump()
 
 

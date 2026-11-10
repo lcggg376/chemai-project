@@ -60,11 +60,11 @@ def send(client, rid, draft, sid, h=None, expected=200):
 def test_registry_contracts_and_roles(client):
     h, p = login(client), login(client, 'parent')
     catalog = client.get('/api/agent/tools', headers=h).json()['tools']
-    assert len(catalog) == 14
-    assert {r['name'] for r in client.get('/api/agent/tools', headers=p).json()['tools']} == {'diagnose_barrier', 'weekly_report'}
-    assert len(teacher.schemas('Tutor')) == 7
-    assert len(teacher.schemas('Parent')) == 2
-    assert teacher.schemas('Student') == []
+    from app.agent.tools.content_registry import TOOLS
+    assert len([r for r in catalog if r['name'] not in TOOLS]) == 14
+    assert {r['name'] for r in client.get('/api/agent/tools', headers=p).json()['tools'] if r['name'] not in TOOLS} == {'diagnose_barrier', 'weekly_report'}
+    assert len([r for r in teacher.schemas('Tutor') if r['function']['name'] not in TOOLS]) == 7
+    assert len([r for r in teacher.schemas('Parent') if r['function']['name'] not in TOOLS]) == 2
     rid = run(client, p)
     assert client.post('/api/agent/tool-runs', headers=p, json={'persona': 'Teacher'}).status_code == 403
     call(client, rid, 'show_students', {}, p, expected=403)

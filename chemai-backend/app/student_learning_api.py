@@ -72,6 +72,16 @@ def conversation_guard(db, user, ident):
     return obj
 
 
+def visible_tool(db, user, name, result):
+    if not result:
+        return {}
+    from .agent.tools.content_registry import visible
+    from .agent.tools.content_access import StudentContext
+    value = visible(StudentContext(db, user, None), name, result.get('result'))
+    return result if value is not None else {'status': 'forbidden', 'title': result.get('title', name),
+        'guidance': '原结果的依据或授权已变化，请重新查询', 'result': {}}
+
+
 @router.get('/conversations/{conversation_id}')
 def conversation(conversation_id: PositiveID, db: DB, user: User):
     obj = conversation_guard(db, user, conversation_id)
@@ -88,7 +98,7 @@ def conversation(conversation_id: PositiveID, db: DB, user: User):
     return {'conversation_id': conversation_id, 'title': obj.title, 'event_cursors': cursors,
         'display_events': [{'kind': e.kind, 'run_id': e.run_id, **e.data} for e in displays if not e.data.get('tool_call_id')],
         'tool_invocations': [{'run_id': c.run_id, 'tool_call_id': c.tool_call_id, 'name': c.name,
-            'step': c.step, 'state': ('interrupted' if c.state == 'started' and run_states[c.run_id] not in ('pending', 'running') else c.state), **(c.result or {})} for c in calls],
+            'step': c.step, 'state': ('interrupted' if c.state == 'started' and run_states[c.run_id] not in ('pending', 'running') else c.state), **visible_tool(db, user, c.name, c.result)} for c in calls],
         'messages': [{'message_id': m.message_id, 'role': m.role, 'text': m.text, 'run_id': m.run_id} for m in messages],
         'runs': [run_info(r) for r in runs]}
 
@@ -126,10 +136,12 @@ def send(conversation_id: PositiveID, data: Send, db: DB, user: User):
             resolved = resolve(db, user, reference)
             reference = resolved['reference']
         fingerprint = data.model_dump()
+        if data.tool_intent is None:
+            fingerprint.pop('tool_intent', None)
         if data.attachment_id:
             fingerprint['attachment_revision'] = attachment.revision
         run, fresh = new_run(db, user, 'chat', data.request_key, fingerprint,
-            {'text': text, 'learning_context': reference}, conversation_id)
+            {'text': text, 'learning_context': reference, **({'tool_intent': data.tool_intent} if data.tool_intent else {})}, conversation_id)
         if fresh:
             db.add(StudentMessage(account_id=user.account_id, conversation_id=conversation_id, run_id=run.run_id, role='user', text=text))
             db.add(StudentMessage(account_id=user.account_id, conversation_id=conversation_id, run_id=run.run_id, role='assistant', text=''))
@@ -170,7 +182,7 @@ def events(run_id: PositiveID, db: DB, user: User, after: int = 0):
                     return
                 rows = read.scalars(select(StudentChatEvent).where(StudentChatEvent.run_id == run_id, StudentChatEvent.sequence > cursor).order_by(StudentChatEvent.sequence).limit(100)).all()
                 terminal = obj.state not in ('pending', 'running')
-                payloads = [(r.sequence, r.kind, r.data) for r in rows]
+                payloads = [(r.sequence, r.kind, {**r.data, **visible_tool(read, user, r.data.get('name'), r.data)} if r.kind == 'tool_result' else r.data) for r in rows]
             for sequence, kind, data in payloads:
                 cursor = sequence
                 yield f'id: {sequence}\nevent: {kind}\ndata: '+json.dumps({'run_id': run_id, 'event_id': sequence, **data}, ensure_ascii=False)+'\n\n'

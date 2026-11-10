@@ -62,6 +62,28 @@ def formal_rows(db, user, student_id):
     return [r for r in rows if r['time'] and r['time'] <= utcnow()]
 
 
+def diagnosis_history(db, user, student_id):
+    from ..models import Diagnosis
+    query = select(Diagnosis, ExamRecord).join(ExamRecord, ExamRecord.record_id == Diagnosis.record_id).where(
+        Diagnosis.student_id == student_id, ExamRecord.completed_at.is_not(None), ExamRecord.completed_at <= utcnow())
+    if user.role == 'teacher':
+        query = query.where(ExamRecord.paper_id.in_(managed_exams(user).with_only_columns(ExamPaper.paper_id)))
+    values = []
+    for obj, record in db.execute(query.order_by(ExamRecord.completed_at.desc(), Diagnosis.diagnosis_id.desc())):
+        current = report_for(db, record, False)
+        if current['stale']:
+            continue
+        counts = Counter(a['diagnosis']['reason_type'] for a in current['answers'] if not a['is_correct'] and a['diagnosis']
+            and not a['diagnosis'].get('needs_review') and a['diagnosis'].get('reason_type') in REASONS)
+        total = sum(counts.values())
+        values.append({'diagnosis_id': obj.diagnosis_id, 'record_id': record.record_id, 'paper_id': record.paper_id,
+            'profile_schema': 'diagnosis-four-v1', 'profile': {k: counts[k]/total for k in REASONS} if total else None,
+            'legacy_schema': 'legacy-three-v1', 'legacy_profile': obj.barrier_profile, 'completed_at': record.completed_at.isoformat()})
+        if len(values) == 5:
+            break
+    return values
+
+
 def weekly_facts(db, user, student_id, week_start=None):
     start, end = parent_evidence.week_window(week_start)
     if user.role == 'parent':

@@ -85,3 +85,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## Agent诊断与学生管理七工具
 
 新增 diagnose_barrier、show_diagnosis、show_students、weekly_report、assign_adaptive_practice、generate_learning_plan、send_learning_plan，核心在 `chemai-backend/app/agent/tools/`。复用正式诊断、ZPD和计划来源服务，四类错因与旧三维画像分别保留；Teacher全部七项，Parent仅当前绑定孩子的诊断与短周报。完整班级练习有持久逐生预览、超过50人的租约恢复和教师审批后原子发布；教师计划独立草稿/版本/幂等发送，推送后学生确认才启用。学生计划与站内通知接通原真实任务、审核和正式进度，原个人计划保持兼容。新增迁移0013仅在隔离库验收，正常业务库未升级；本轮模型使用确定性替身，无真实外部模型验收。参数、部署与回滚见 `chemai-backend/docs/agent-diagnosis-student-tools.md`，逐场景证据见 `openspec/changes/add-agent-diagnosis-student-tools/verification.md`。
+
+## Agent辅导、OCR、记忆与报告
+
+`chemai-backend/app/agent/tools/`新增/升级六项内容辅导、三项OCR、save_grading_results、会话总结、家长报告预览、周摘要和两个文档记忆读取工具，共15项合同。学生分步状态绑定真实回合/题目版本，canonical正文经原持久SSE输出一次；配平采用独立精确计算并保留审核覆盖限制，分子结构仅文字。OCR复用原管线、逐题核对及教师确认，增加动作租约/范围指纹和逐份提交后的恢复。按用户确认不实现update_student_profile或新辅导画像，正式档案/最近诊断/活动计划每次授权读取，AsyncSqliteStore仅best-effort缓存真实安全投影；摘要不写画像，报告预览不发布或发通知。追加迁移0014，仅隔离库验证，正常业务库未升级；真实外部模型/OCR未验收。说明见 `chemai-backend/docs/agent-content-tools.md`，15工具及两条完整浏览器链路证据见 `openspec/changes/add-agent-tutoring-ocr-memory-tools/verification.md`。

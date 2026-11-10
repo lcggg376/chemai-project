@@ -110,6 +110,8 @@ def compatibility():
         description = ('解释化学概念、原理和知识点，用启发式问题引导；需要外部资料时使用web_search。'
                        if name == 'chemistry_tutor' else '受限学生辅导策略：'+guidance)
         REGISTRY.setdefault(name, Tool(Query, title, description, handler))
+    from .content_registry import student_group
+    REGISTRY.update(student_group(Tool))
 
 
 def schemas():
@@ -130,7 +132,7 @@ def execute(db, user, name, args, current, model):
     tool = REGISTRY[name]
     try:
         value = tool.handler(db, user, args, current, model)
-        status = 'unavailable' if value.get('unavailable') else 'insufficient_evidence' if value.get('insufficient') else 'not_found' if value.get('items') == [] else 'ok'
+        status = 'unavailable' if value.get('unavailable') or value.get('state') == 'unavailable' else 'insufficient_evidence' if value.get('insufficient') or value.get('state') in ('insufficient_evidence', 'needs_selection') else 'not_found' if value.get('items') == [] else 'ok'
         result = ToolResult(status=status, title=tool.title, guidance=value.get('feedback') or value.get('guidance') or value.get('message', ''), result=jsonable_encoder(value)).model_dump()
         if len(json.dumps(result, ensure_ascii=False).encode()) > 8192:
             return ToolResult(status='error', title=tool.title, guidance='结果超出长度限制，请缩小查询范围').model_dump()

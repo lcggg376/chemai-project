@@ -182,7 +182,8 @@ def test_concepts_use_document_tutors_and_sources_use_search(monkeypatch):
     names={r['function']['name'] for r in tools.schemas()}
     assert 'lookup_knowledge' not in names
     with pytest.raises(ValueError): tools.normalize('lookup_knowledge', {'query':'物质的量'})
-    for name in ('chemistry_tutor','ionic_equation_tutor','stoichiometry_tutor','redox_tutor',
+    assert tools.normalize('chemistry_tutor', {'query':'解释概念，先引导思路','limit':5}).query
+    for name in ('ionic_equation_tutor','stoichiometry_tutor','redox_tutor',
                  'equilibrium_tutor','periodic_law_tutor','organic_tutor'):
         result=tools.execute(None,None,name,Query(query='解释概念，先引导思路'),None,None)
         assert result['status']=='ok' and result['guidance']

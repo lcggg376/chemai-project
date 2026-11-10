@@ -228,3 +228,5 @@ class OCRAction(Base):
     result: Mapped[dict | None] = mapped_column(JSON)
     expires_at: Mapped[object] = mapped_column(UTCDateTime())
     created_at: Mapped[object] = mapped_column(UTCDateTime(), default=utcnow)
+    lease_until: Mapped[object | None] = mapped_column(UTCDateTime())
+    lease_token: Mapped[str | None] = mapped_column(String(64))

@@ -94,7 +94,7 @@ def test_catalog_and_role_boundaries(client):
         assert client.get('/api/agent/tools', headers=other).status_code == 403
         assert client.post('/api/agent/tool-runs', headers=other, json={}).status_code == 403
     parent = login(client, 'parent')
-    assert {t['name'] for t in client.get('/api/agent/tools', headers=parent).json()['tools']} == {'diagnose_barrier', 'weekly_report'}
+    assert {t['name'] for t in client.get('/api/agent/tools', headers=parent).json()['tools']} == {'diagnose_barrier', 'weekly_report', 'memory_student_get', 'weekly_digest'}
     rid = run(client, h, 'Tutor')
     assert call(client, rid, 'generate_questions', {'knowledge_points': ['水'], 'teacher_id': 1}, h)['status'] == 'invalid_arguments'
     assert call(client, rid, 'delete_bank', {'bank_id': True}, h)['status'] == 'invalid_arguments'
@@ -348,7 +348,7 @@ def test_expired_run_revoked_credentials_and_schema_upgrade(client, engine, seed
     h = login(client); rid = run(client, h)
     with Session(engine) as db:
         assert db.execute(text('PRAGMA foreign_key_check')).all() == []
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0013'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0014'
         db.get(ToolRun, rid).expires_at = utcnow()-timedelta(seconds=1)
         db.commit()
     call(client, rid, 'list_banks', {}, h, expected=409)
