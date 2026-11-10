@@ -34,7 +34,7 @@ function logout(){++accountVersion;++childVersion;++badgeVersion;token.value='';
 function tab(page){navigate('/parent/'+page+(page==='messages'?'':child.value?'?child_id='+child.value.student_id:''))}
 function assistant(open,conversation){const q=new URLSearchParams(route.value.query);if(open){q.set('panel','assistant');q.set('assistant_child_id',selected.value)}else{q.delete('panel');q.delete('conversation_id');q.delete('assistant_child_id')}if(conversation)q.set('conversation_id',conversation);else if(conversation===null)q.delete('conversation_id');navigate('/parent/'+route.value.page+(q.size?'?'+q:''))}
 function filterMessages(value){const q=new URLSearchParams(route.value.query);if(value.child)q.set('child_id',value.child);else q.delete('child_id');if(value.unread)q.set('unread','1');else q.delete('unread');q.delete('message_id');navigate('/parent/messages'+(q.size?'?'+q:''))}
-function message(id){const q=new URLSearchParams(route.value.query);if(id)q.set('message_id',id);else q.delete('message_id');navigate('/parent/messages'+(q.size?'?'+q:''),true)}
+function message(id){const q=new URLSearchParams(route.value.query);if(id)q.set('message_id',id);else q.delete('message_id');navigate('/parent/messages'+(q.size?'?'+q:''),!id)}
 function visibleFocus(){if(document.visibilityState!=='hidden')focus()}
 function pop(){route.value=parentRoute(location.pathname+location.search);if(route.value.page!=='messages'&&route.value.query.has('child_id'))selected.value=Number(route.value.query.get('child_id'));document.title=route.value.title+' · ChemAI 家长空间'}
 async function focus(){if(user.value?.role==='parent'){try{await loadChildren()}catch(e){if(alive)error.value=e.message}}}
