@@ -1,5 +1,5 @@
 <script setup>
-import {ref,watch,onMounted,onBeforeUnmount} from 'vue'
+import {ref,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import {render} from './formula.js'
 import PracticeWorkbench from './PracticeWorkbench.vue'
 const props=defineProps({api:Function,user:Object,mode:String})
@@ -57,7 +57,8 @@ watch(page,()=>{if(!initialized)return;expanded.value=null;load().catch(e=>{if(l
 onMounted(async()=>{
  const match=location.pathname.match(/^(?:\/student)?\/wrong\/training\/(\d+)$/);if(match)session.value=Number(match[1])
  if(studentPortal()){const params=new URLSearchParams(location.search);restoreExpanded=Number(params.get('expanded'))||null;kp.value=params.get('kp')||'';mastered.value=params.get('mastered')||'false';page.value=Math.max(0,Number(params.get('page')||1)-1);if(params.get('session'))session.value=Number(params.get('session'))}
- await act(load);initialized=true;window.addEventListener('focus',focus)
+ await nextTick();if(!live)return;initialized=true
+ await act(load);if(!live)return;window.addEventListener('focus',focus)
  timer=setInterval(()=>{if(!busy.value)load().catch(e=>{if(live)error.value=e.message})},30000)
 })
 onBeforeUnmount(()=>{live=false;version++;clearInterval(timer);clearTimeout(refreshPending);window.removeEventListener('focus',focus)})

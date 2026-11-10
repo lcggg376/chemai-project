@@ -11,7 +11,8 @@ async function login(page,name,route){
  await page.getByLabel('账号',{exact:true}).fill(name)
  await page.getByLabel('密码',{exact:true}).fill('Practice-QA-2026!')
  await page.getByRole('button',{name:'登录并进入工作台'}).click()
- await page.getByRole('button',{name:'退出',exact:true}).waitFor()
+ if(name.includes('student'))await page.locator('.student-header').waitFor()
+ else await page.getByRole('button',{name:'退出',exact:true}).waitFor()
 }
 async function api(page,url,method='GET',body){
  return page.evaluate(async({url,method,body})=>{
@@ -41,18 +42,20 @@ async function until(fn,predicate){for(let i=0;i<60;i++){const v=await fn();if(p
  await student.locator('input[type=radio][value=A]').check()
  await student.getByRole('button',{name:'保存草稿',exact:true}).click()
  await student.reload()
- // Due plans retain the unfinished session and its saved answer.
- await student.getByRole('button',{name:'继续 / 查看待复核'}).click()
+ // The canonical student route restores the embedded session directly on reload.
+ // The legacy due-list entry remains supported when no session is in the URL.
+ const resume=student.getByRole('button',{name:'继续 / 查看待复核'})
+ if(await resume.isVisible())await resume.click()
  await student.getByRole('button',{name:'提交本题',exact:true}).waitFor()
  assert(await student.locator('input[type=radio][value=A]').isChecked())
  await student.getByRole('button',{name:'提交本题',exact:true}).click()
  await student.getByText('连续正确 1 / 3',{exact:false}).waitFor()
  await student.screenshot({path:path.join(evidence,'review-result.png'),fullPage:true})
- await student.getByRole('button',{name:'错题本',exact:true}).click()
+ await student.getByRole('navigation',{name:'学生主导航'}).getByRole('button',{name:/^错题/}).click()
  await student.getByRole('button',{name:'查看错题与解析'}).first().click()
  await student.getByRole('button',{name:'做3道变式题'}).click()
  await student.waitForURL(/wrong\/training\/\d+/)
- const trainingId=Number(student.url().split('/').pop())
+ const trainingId=Number(new URL(student.url()).pathname.split('/').pop())
  await teacher.getByRole('button',{name:'刷新',exact:true}).click()
  await teacher.locator('article.practice-list-row').filter({hasText:'#'+trainingId+' ·'}).getByRole('button',{name:'查看 / 复核'}).click()
  for(let i=0;i<3;i++){

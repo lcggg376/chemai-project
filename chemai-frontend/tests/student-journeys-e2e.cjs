@@ -8,12 +8,20 @@ fs.mkdirSync(output,{recursive:true})
  let tp
  const button=(name,p=page)=>p.getByRole('button',{name,exact:true})
  const api=(endpoint,body,method)=>page.evaluate(async({endpoint,body,method})=>{const r=await fetch('/api'+endpoint,{method:method||(body?'POST':'GET'),headers:{Authorization:'Bearer '+sessionStorage.getItem('chemai_token'),'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});if(!r.ok)throw Error(r.status+' '+await r.text());return r.status===204?null:r.json()},{endpoint,body,method})
+ async function teacherList(){
+  await tp.goto(base+'/practice/manage')
+  await tp.locator('.practice[aria-busy="false"]').waitFor()
+  if(await button('← 练习列表',tp).isVisible()){
+   await button('← 练习列表',tp).click()
+   await tp.locator('.practice[aria-busy="false"]').waitFor()
+  }
+ }
  async function ready(){
   for(let attempt=0;attempt<8;attempt++){
    if(await button('提交本题').isVisible())return
    const match=new URL(page.url()).pathname.match(/(?:sessions|training)\/(\d+)/),sid=match?Number(match[1]):Number(new URL(page.url()).searchParams.get('session'))
    if(sid){const current=await api('/practice/sessions/'+sid);if(current.jobs.some(j=>j.kind==='generate'&&j.state==='awaiting_review')){
-    await tp.goto(base+'/practice/manage');await tp.waitForTimeout(350);if(await button('← 练习列表',tp).isVisible())await button('← 练习列表',tp).click();const row=tp.locator('.practice-list-row').filter({hasText:new RegExp('#'+sid+' \u00b7')});await row.getByRole('button',{name:'查看 / 复核',exact:true}).click()
+    await teacherList();const row=tp.locator('.practice-list-row').filter({hasText:new RegExp('#'+sid+' \u00b7')});await row.getByRole('button',{name:'查看 / 复核',exact:true}).click()
     for(let n=0;n<3;n++){const approve=button('确认已复核题干、答案和解析并交付',tp);if(!await approve.count())break;await tp.getByLabel('人工核对说明').first().fill('合成验收：已核对题干答案解析');await approve.first().click();await tp.waitForTimeout(250)}
    }}
    await button('刷新').click();await page.waitForTimeout(1800)
@@ -33,7 +41,7 @@ fs.mkdirSync(output,{recursive:true})
   await page.getByRole('navigation',{name:'学生主导航'}).getByRole('button',{name:'首页',exact:true}).click();await button('保存草稿并离开').click();await page.waitForURL(/student\/home/);await page.goto(before);await button('提交本题').waitFor();assert.ok(await page.locator('input[value=B]').isChecked());await page.reload();await button('提交本题').waitFor();assert.ok(await page.locator('input[value=B]').isChecked());await answer('B');log.push('save/cancel navigation and draft refresh')
   for(const [type,label] of [['fill_blank','填空'],['calculation','计算'],['experiment','实验']]){
    await page.goto(base+'/student/practice');await page.getByLabel('知识点范围').fill('化学式');await page.getByLabel('目标题量').fill('1');await page.getByText(label,{exact:true}).click();await page.getByText('单选',{exact:true}).click();await button('开始练习 →').click();await ready();await page.getByLabel('答案',{exact:true}).waitFor();await answer('H2O');await page.getByText('已结束作答，等待教师复核。',{exact:false}).waitFor()
-   const sid=Number(new URL(page.url()).pathname.split('/').at(-1));await tp.goto(base+'/practice/manage');await tp.waitForTimeout(350);if(await button('← 练习列表',tp).isVisible())await button('← 练习列表',tp).click();await tp.getByRole('button',{name:'查看 / 复核',exact:true}).first().click();await tp.getByRole('heading',{name:'教师复核',exact:true}).waitFor();await tp.getByLabel('正式分数（0–10）').fill('10');await tp.getByLabel('内部复核原因（学生不可见）').fill('合成材料教师核验');await button('确认分数 / 保存修订',tp).click();await tp.getByText('正式得分 10 / 10',{exact:true}).waitFor();await button('刷新').click();await page.getByText('正式得分 10 / 10',{exact:true}).waitFor();assert.ok(!(await page.locator('body').innerText()).includes('合成材料教师核验'));log.push(type+' subjective confirmed session '+sid)
+   const sid=Number(new URL(page.url()).pathname.split('/').at(-1));await teacherList();await tp.getByRole('button',{name:'查看 / 复核',exact:true}).first().click();await tp.getByRole('heading',{name:'教师复核',exact:true}).waitFor();await tp.getByLabel('正式分数（0–10）').fill('10');await tp.getByLabel('内部复核原因（学生不可见）').fill('合成材料教师核验');await button('确认分数 / 保存修订',tp).click();await tp.getByText('正式得分 10 / 10',{exact:true}).waitFor();await button('刷新').click();await page.getByText('正式得分 10 / 10',{exact:true}).waitFor();assert.ok(!(await page.locator('body').innerText()).includes('合成材料教师核验'));log.push(type+' subjective confirmed session '+sid)
   }
   await page.goto(base+'/student/wrong?page=1&mastered=false');await button('查看错题与解析').first().click();await page.waitForURL(/expanded=/);const wrongURL=page.url();await page.reload();await button('做3道变式题').waitFor();log.push('wrong expansion restored')
   await button('做3道变式题').click();await page.waitForURL(/wrong\/training/);await ready();await answer('B');for(let n=0;n<2;n++){await page.getByRole('button',{name:'获取下一题 →',exact:true}).click();await ready();await answer('B')}
