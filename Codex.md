@@ -68,3 +68,8 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 学生端六页进度
 
 新增独立Vue学生壳 `/student/login` 及首页、我的考试、自适应练习、错题复习、学情报告、个人设置六页，四栏为首页／练习／错题／我的。保留既有学生路由兼容；AI助教和七日个人计划为二级功能，复习从错题和我的进入。新增 `/api/student/*` 本人正式证据报告、冻结考试详情、持久SSE助教与私有照片确认、计划预览激活及真实会话进度；改密递增token_version撤销旧令牌，六位字母数字短期邀请由已有家长在 `/family/connect` 兑换并可即时撤销。原练习／复习／教师复核算法保持。兼容迁移0009只在隔离库验证，正常业务库未升级；使用见 `chemai-backend/docs/student-portal.md`，验收与真实供应商边界见 `openspec/changes/add-student-six-page-experience/verification.md`。
+
+
+## 家长端与站内通知
+
+新增家长 `/parent/` 三 Tab、邀请注册、多子女、安全报告与版本周报、家长持久 SSE 助教，以及学生 `/student/messages`、教师 `/notifications` 班级公告。通知覆盖正式考试出分／修订、原四类预警、周报、练习发布、计划启用、学生每日到期提醒及公告，外部渠道未接入。兼容迁移0010仅在隔离库验证；部署和回滚见 `chemai-backend/docs/parent-portal.md`，验收见 `openspec/changes/add-parent-portal-and-notifications/verification.md`。

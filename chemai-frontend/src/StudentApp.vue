@@ -1,5 +1,5 @@
 <script setup>
-import {ref,onMounted,onBeforeUnmount,computed} from 'vue'
+import {ref,onMounted,onBeforeUnmount,computed,watch} from 'vue'
 import {studentRoute,studentNext} from './studentRoutes.js'
 import StudentHome from './StudentHome.vue'
 import StudentExams from './StudentExams.vue'
@@ -7,11 +7,16 @@ import StudentReport from './StudentReport.vue'
 import StudentSettings from './StudentSettings.vue'
 import StudentChat from './StudentChat.vue'
 import FamilyConnect from './FamilyConnect.vue'
+import NotificationCenter from './NotificationCenter.vue'
+import {startStudentActivity} from './studentActivity.js'
 import PracticeWorkbench from './PracticeWorkbench.vue'
 import ReviewWorkbench from './ReviewWorkbench.vue'
 const family=location.pathname==='/family/connect'
 const route=ref(studentRoute(location.pathname+location.search)),user=ref(null),profile=ref(null),loading=ref(true),error=ref('')
 const token=ref(sessionStorage.getItem('chemai_token')||''),username=ref(''),password=ref(''),visible=ref(false),busy=ref(false),due=ref(null),intro=ref(false),demoMode=ref(null)
+const notificationUnread=ref(null)
+let activityTracker,badgeGeneration=0
+watch(()=>user.value?.account_id,()=>{activityTracker?.stop();activityTracker=null;notificationUnread.value=null;if(user.value?.role==='student'&&typeof document!=='undefined')activityTracker=startStudentActivity(api)})
 const tabs=[['home','首页','⌂','/student/home'],['practice','练习','✎','/student/practice'],['wrong','错题','▤','/student/wrong'],['me','我的','○','/student/settings']]
 let alive=true,generation=0,timer,lastURL=route.value.url
 const title=computed(()=>route.value.title)
@@ -30,7 +35,7 @@ async function api(path,options={}){
  if(options.responseType==='blob')return response.blob()
  return response.status===204?null:response.json()
 }
-async function badges(){if(user.value?.role!=='student')return;try{const data=await api('/review/summary');if(alive)due.value=data.due}catch{}}
+async function badges(){if(user.value?.role!=='student')return;const v=++badgeGeneration;const results=await Promise.allSettled([api('/review/summary'),api('/notifications/unread-count')]);if(!alive||v!==badgeGeneration)return;if(results[0].status==='fulfilled')due.value=results[0].value.due;if(results[1].status==='fulfilled')notificationUnread.value=results[1].value.global_unread}
 async function capabilities(){try{const data=await api('/student/capabilities');if(alive)demoMode.value=data.demo_mode}catch{}}
 async function identity(){if(!token.value){loading.value=false;return}try{user.value=await api('/auth/me');if(user.value.role==='student'){profile.value=await api('/student/me');await badges();capabilities();if(!family&&route.value.page==='login'){const next=new URLSearchParams(location.search).get('next');write(studentNext(next),true)}}}catch(e){error.value=e.message}finally{loading.value=false}}
 async function login(){if(busy.value)return;busy.value=true;error.value='';try{const data=await api('/auth/login',{method:'POST',body:new URLSearchParams({username:username.value,password:password.value})});token.value=data.access_token;sessionStorage.setItem('chemai_token',token.value);password.value='';await identity();if(user.value?.role==='student'&&!family&&!localStorage.getItem('student-intro:'+user.value.account_id))intro.value=true}catch(e){error.value=e.message}finally{busy.value=false}}
@@ -47,7 +52,7 @@ function returnPath(){
 }
 function introduced(){localStorage.setItem('student-intro:'+user.value.account_id,'1');intro.value=false}
 onMounted(()=>{if(!family&&route.value.page!=='login')write(route.value.url,true);identity();window.addEventListener('popstate',pop);window.addEventListener('student-location',sync);window.addEventListener('student-practice-close',practiceClosed);window.addEventListener('focus',badges);window.addEventListener('review-updated',badges);timer=setInterval(badges,30000)})
-onBeforeUnmount(()=>{alive=false;generation++;clearInterval(timer);window.removeEventListener('popstate',pop);window.removeEventListener('student-location',sync);window.removeEventListener('student-practice-close',practiceClosed);window.removeEventListener('focus',badges);window.removeEventListener('review-updated',badges)})
+onBeforeUnmount(()=>{activityTracker?.stop();alive=false;generation++;clearInterval(timer);window.removeEventListener('popstate',pop);window.removeEventListener('student-location',sync);window.removeEventListener('student-practice-close',practiceClosed);window.removeEventListener('focus',badges);window.removeEventListener('review-updated',badges)})
 </script>
 
 <template>
@@ -61,15 +66,16 @@ onBeforeUnmount(()=>{alive=false;generation++;clearInterval(timer);window.remove
  <main v-else-if="family"><FamilyConnect :api="api" :user="user" @logout="logout" /></main>
  <main v-else-if="user.role!=='student'" class="student-login"><h1>这是学生的学习空间</h1><p>当前账号不属于学生角色，请使用对应入口。</p><a href="/workbench">前往教师工作台</a><a href="/family/connect">家长绑定入口</a><button class="secondary" @click="logout">切换账号</button></main>
  <template v-else>
-  <header class="student-header"><button v-if="route.page!=='home'" class="student-back" @click="navigate(returnPath())">‹ <span>返回</span></button><a v-else class="student-brand" href="/student/home" @click.prevent="navigate('/student/home')">C<span>AI</span><b>ChemAI</b></a><strong>{{title}}</strong><button class="student-avatar" aria-label="个人设置" @click="navigate('/student/settings')">{{profile?.display_name?.slice(0,1)||'我'}}</button></header>
+  <header class="student-header"><button v-if="route.page!=='home'" class="student-back" @click="navigate(returnPath())">‹ <span>返回</span></button><a v-else class="student-brand" href="/student/home" @click.prevent="navigate('/student/home')">C<span>AI</span><b>ChemAI</b></a><strong>{{title}}</strong><button class="text-button" aria-label="消息中心" @click="navigate('/student/messages')">消息 <b v-if="notificationUnread">{{notificationUnread>99?'99+':notificationUnread}}</b></button><button class="student-avatar" aria-label="个人设置" @click="navigate('/student/settings')">{{profile?.display_name?.slice(0,1)||'我'}}</button></header>
   <main class="student-main">
    <section v-if="intro" class="student-card student-intro"><h2>你的化学学习搭子</h2><p>先了解自己，再练习与复习。正式成绩由教师把关，进步只和自己比较。</p><button class="primary" @click="introduced">开始探索</button><button class="secondary" @click="introduced">跳过介绍</button></section>
    <StudentHome v-if="route.page==='home'" :api="api" :profile="profile" :due="due" @navigate="navigate" />
+   <section v-else-if="route.page==='messages'" class="student-card"><h1>消息中心</h1><NotificationCenter :api="api" role="student" @updated="badges" @navigate="navigate" /></section>
    <StudentExams v-else-if="route.page==='exams'" :key="route.url" :api="api" :route="route" @navigate="navigate" />
    <PracticeWorkbench v-else-if="route.page==='practice'" :api="api" :user="user" :initial-session-id="route.id||Number(route.query.get('session'))||undefined" @updated="practiced" />
    <ReviewWorkbench v-else-if="route.page==='wrong'||route.page==='review'" :key="route.page+':'+(route.id||route.query.get('session')||'')" :api="api" :user="user" :mode="route.page==='review'?'review':'wrong'" />
    <StudentReport v-else-if="route.page==='report'" :key="route.url" :api="api" :user="user" :route="route" @navigate="navigate" />
-   <StudentSettings v-else-if="route.page==='settings'" :api="api" :profile="profile" :due="due" @navigate="navigate" @logout="logout" />
+   <StudentSettings v-else-if="route.page==='settings'" :api="api" :profile="profile" :due="due" :unread="notificationUnread" @navigate="navigate" @logout="logout" />
    <StudentChat v-else-if="route.page==='chat'" :api="api" :route="route" @navigate="navigate" />
   </main>
   <nav class="student-tabs" aria-label="学生主导航"><button v-for="[tab,label,icon,path] in tabs" :key="tab" :aria-current="route.tab===tab?'page':undefined" @click="navigate(path)"><span aria-hidden="true">{{icon}}</span>{{label}}<b v-if="tab==='wrong'&&due">{{due>99?'99+':due}}</b></button></nav>

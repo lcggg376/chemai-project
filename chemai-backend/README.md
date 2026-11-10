@@ -197,3 +197,8 @@ Invoke-RestMethod -Uri 'http://127.0.0.1:8000/api/students/1/learning-summary' -
 答题卡批改入口为 `/ocr-grading`（兼容 `/ocr`、`/ocr/grading`），核心为 `app/services/ocr_pipeline.py`，API为 `/api/ocr`。支持MinerU＋百度双引擎、四题型建议、教师逐题复核后正式入库、试卷导入题库和专用Agent确认卡；需显式迁移至0008。`.env`配置、私有存储、操作和隔离演示见 [OCR说明](docs/ocr-grading.md)。
 
 学生入口为 `/student/login`，六个业务页面统一在 `/student/`：首页、我的考试、练习、错题复习、学情报告、个人设置。四栏导航为首页／练习／错题／我的；AI助教与七日计划作为二级入口。新增本人正式证据报告、冻结考试详情、持久流式助教、私有照片核对、个人计划、改密撤销旧令牌及已有家长授权闭环。需迁移至0009；正常业务库未在开发验收中升级。配置、口径、接口和迁移回滚说明见 [学生端说明](docs/student-portal.md)。
+
+
+## 家长端与站内通知
+
+家长端 `/parent/`、学生消息 `/student/messages`、教师公告 `/notifications` 已接入。支持学校账号及有效邀请码注册、三 Tab、多子女、正式学情、平台活跃计时、版本周报、私有流式助教和站内通知。需停服备份后显式迁移至 0010；正常业务库未在开发验收中升级。使用、API、隔离演示、重试和回滚见 [家长端说明](docs/parent-portal.md)。

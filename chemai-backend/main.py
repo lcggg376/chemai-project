@@ -11,7 +11,7 @@ from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
 from app.middleware.auth import AuthMiddleware
 
-def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None, ocr_worker=None, student_worker=None):
+def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None, ocr_worker=None, student_worker=None, parent_worker=None):
     if settings is None and engine is None:
         import os
         from dotenv import dotenv_values
@@ -47,9 +47,17 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         application.state.student_worker = StudentWorker(application.state.session_factory) if student_enabled else None
         if application.state.student_worker:
             application.state.student_worker.start()
+        from app.services.parent_worker import ParentWorker
+        import os
+        parent_enabled = (engine is None and os.getenv('PARENT_WORKER_ENABLED', '1') != '0') if parent_worker is None else parent_worker
+        application.state.parent_worker = ParentWorker(application.state.session_factory) if parent_enabled else None
+        if application.state.parent_worker:
+            application.state.parent_worker.start()
         try:
             yield
         finally:
+            if application.state.parent_worker:
+                application.state.parent_worker.stop()
             if application.state.student_worker:
                 application.state.student_worker.stop()
             if application.state.ocr_worker:
@@ -66,6 +74,11 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     application = FastAPI(title="ChemAI API", lifespan=lifespan)
     application.add_middleware(AuthMiddleware)
     application.include_router(auth_router)
+    from app.parent_registration import router as parent_registration_router
+    application.include_router(parent_registration_router)
+    from app.parent_api import router as parent_router, inbox_router
+    application.include_router(parent_router)
+    application.include_router(inbox_router, prefix="/api")
     from app.api import router as api_router
     application.include_router(api_router)
     from app.workbench import router as workbench_router
@@ -93,6 +106,9 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     @application.get("/exam-banks", include_in_schema=False)
     @application.get("/student", include_in_schema=False)
     @application.get("/student/{student_path:path}", include_in_schema=False)
+    @application.get("/parent", include_in_schema=False)
+    @application.get("/parent/{parent_path:path}", include_in_schema=False)
+    @application.get("/notifications", include_in_schema=False)
     @application.get("/family/connect", include_in_schema=False)
     @application.get("/ocr-grading", include_in_schema=False)
     @application.get("/ocr", include_in_schema=False)

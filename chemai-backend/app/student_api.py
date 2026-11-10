@@ -14,6 +14,7 @@ from .database import utcnow
 from .models import Account, Parent, Student, StudentParentBinding
 from .student_models import StudentAudit, StudentInvite, StudentRateLimit, FamilyReceipt
 from .student_schemas import Password, Redeem
+from .parent_schemas import Activity
 from .services.diagnosis import write_transaction, digest
 from .services.student_evidence import identity, exam_data, report as evidence_report
 from .services.ocr_providers import capabilities as provider_capabilities
@@ -193,6 +194,8 @@ def unbind(binding_id: PositiveID, db: DB, user: User):
         obj = db.get(StudentParentBinding, binding_id)
         if obj is None or (obj.student_id if user.role == 'student' else obj.parent_id) != user.profile_id:
             raise HTTPException(404, '绑定不存在')
+        if obj.status == 'active':
+            obj.access_epoch += 1
         obj.status = 'inactive'
         audit(db, user, 'binding_revoked', binding_id=binding_id)
 
@@ -229,10 +232,12 @@ def redeem(data: Redeem, request: Request, db: DB, user: User):
                 obj = db.scalar(select(StudentParentBinding).where(StudentParentBinding.student_id == invitation.student_id,
                     StudentParentBinding.parent_id == user.profile_id))
                 if obj is None:
-                    obj = StudentParentBinding(student_id=invitation.student_id, parent_id=user.profile_id, relation=data.relation, status='active')
+                    obj = StudentParentBinding(student_id=invitation.student_id, parent_id=user.profile_id, relation=data.relation, status='active', access_epoch=1)
                     db.add(obj)
                     db.flush()
                 else:
+                    if obj.status != 'active':
+                        obj.access_epoch += 1
                     obj.status = 'active'
                     obj.relation = data.relation
                 invitation.consumed_by = user.account_id
@@ -253,3 +258,11 @@ def child_summary(student_id: PositiveID, db: DB, user: User):
         raise HTTPException(404, '未授权的学生')
     data = evidence_report(db, student_id)
     return {k: data[k] for k in ('by_source', 'completed_sessions', 'learning_days', 'pending_count', 'updated_at')}
+
+
+@router.post('/activity')
+def activity(data: Activity, db: DB, user: User):
+    from .services.student_activity import heartbeat
+    with write_transaction(db):
+        identity(db, user)
+        return heartbeat(db, user.account_id, event=data.event)

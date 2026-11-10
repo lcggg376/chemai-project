@@ -8,7 +8,8 @@ export async function readStudentStream(stream,onEvent,signal){
    const frame=buffer.slice(0,end);buffer=buffer.slice(end+2)
    const lines=frame.split('\n'),kind=lines.find(x=>x.startsWith('event:'))?.slice(6).trim()||'message'
    const data=lines.filter(x=>x.startsWith('data:')).map(x=>x.slice(5).trimStart()).join('\n')
-   if(data)onEvent(kind,JSON.parse(data))
+   const eventID=Number(lines.find(x=>x.startsWith('id:'))?.slice(3).trim())||undefined
+   if(data)onEvent(kind,JSON.parse(data),eventID)
   }
  }
  try{while(!signal?.aborted){const {value,done}=await reader.read();if(done){buffer+=decoder.decode();consume();break}buffer+=decoder.decode(value,{stream:true});consume()}}

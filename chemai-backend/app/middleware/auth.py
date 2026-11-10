@@ -9,7 +9,7 @@ from ..auth import authenticate_token, unauthorized
 
 # Exact method/path pairs only. Do not exempt the entire /api/auth prefix.
 PUBLIC_ENDPOINTS = frozenset({
-    ("GET", "/"), ("HEAD", "/"), ("POST", "/api/auth/login"),
+    ("GET", "/"), ("HEAD", "/"), ("POST", "/api/auth/login"), ("POST", "/api/auth/parent/register"),
     ("GET", "/docs"), ("GET", "/docs/oauth2-redirect"),
     ("GET", "/openapi.json"), ("GET", "/redoc"),
     ("GET", "/workbench"),
@@ -20,7 +20,7 @@ PUBLIC_ENDPOINTS = frozenset({
     ("GET", "/practice"),
     ("GET", "/practice/manage"),
     ("GET", "/wrong"), ("GET", "/review"),
-    ("GET", "/student"), ("GET", "/student/"), ("GET", "/family/connect"),
+    ("GET", "/parent"), ("GET", "/parent/"), ("GET", "/notifications"), ("GET", "/student"), ("GET", "/student/"), ("GET", "/family/connect"),
 })
 
 
@@ -33,7 +33,8 @@ class AuthMiddleware:
             await send({"type": "websocket.close", "code": 1008})
             return
         if (scope["type"] != "http" or (scope["method"], scope["path"]) in PUBLIC_ENDPOINTS
-                or (scope['method']=='GET' and re.fullmatch(r'/student/(login|home|exams(?:/[1-9][0-9]*)?|practice(?:/sessions/[1-9][0-9]*)?|wrong(?:/training/[1-9][0-9]*)?|review|report|settings|chat|me)',scope['path']))
+                or (scope['method']=='GET' and re.fullmatch(r'/student/(login|home|exams(?:/[1-9][0-9]*)?|messages|practice(?:/sessions/[1-9][0-9]*)?|wrong(?:/training/[1-9][0-9]*)?|review|report|settings|chat|me)',scope['path']))
+                or (scope['method']=='GET' and re.fullmatch(r'/parent/(login|register|overview|report|messages|bindings)',scope['path']))
                 or (scope['method']=='GET' and re.fullmatch(r'/wrong/training/[1-9][0-9]*',scope['path']))
                 or (scope["method"] in {"GET", "HEAD"} and scope["path"].startswith("/assets/"))):
             await self.app(scope, receive, send)

@@ -253,7 +253,8 @@ class Account(TimestampMixin, Base):
 
 class StudentParentBinding(TimestampMixin, Base):
     __tablename__ = "student_parent_bindings"
-    __table_args__ = (UniqueConstraint("student_id", "parent_id"),)
+    access_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    __table_args__ = (CheckConstraint("access_epoch >= 0", name="binding_access_epoch"), UniqueConstraint("student_id", "parent_id"),)
     binding_id: Mapped[int] = mapped_column(primary_key=True)
     student_id: Mapped[int] = mapped_column(fk("students.student_id"), index=True)
     parent_id: Mapped[int] = mapped_column(fk("parents.parent_id"), index=True)
@@ -591,3 +592,7 @@ from . import review_models  # noqa: E402,F401
 from . import analytics_models  # noqa: E402,F401
 from . import ocr_models  # noqa: E402,F401
 from . import student_models  # noqa: E402,F401
+
+from . import parent_models  # noqa: E402,F401
+
+from .services import parent_events  # noqa: E402,F401

@@ -83,3 +83,8 @@ python -m pytest -q
 
 
 答题卡批改入口 `/ocr-grading`，兼容 `/ocr` 和 `/ocr/grading`。OCR工作台按需加载，提供照片/PDF上传、原页与修正、最小试卷、页组、逐题复核、题库导入及专用对话。API沿用认证客户端，FormData由浏览器设置multipart边界，私有预览带Authorization后转blob，离开释放URL。409冲突保留本地输入，可读取服务器内容核对后明确采用版本再重试。部署配置与隔离演示见 `../chemai-backend/docs/ocr-grading.md`。
+
+
+## 家长端与站内通知
+
+家长入口 `/parent/` 使用独立 Vue3 三 Tab，保留 `/family/connect`；学生四栏不变，新增二级消息页 `/student/messages`，教师从 `/notifications` 发布班级公告。家长邀请注册、多子女切换、报告、流式助教及共享未读状态的使用和隔离验收见 [家长端说明](../chemai-backend/docs/parent-portal.md)。

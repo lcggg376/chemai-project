@@ -24,3 +24,6 @@ dist/
 /OpenSpec-main.zip
 /gstack-main.zip
 /skills-main .zip
+
+# Local operator retry audit trails (IDs only, never source-controlled).
+*.parent-ops.jsonl
