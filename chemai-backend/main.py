@@ -23,6 +23,8 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         application.state.auth_settings = settings or AuthSettings.from_env()
         application.state.engine = engine if engine is not None else make_engine()
         application.state.session_factory = make_session_factory(application.state.engine)
+        from app.agent.tools.teacher import validate_registry
+        validate_registry()
         from app.services.diagnosis import DiagnosisWorker, load_rules
         load_rules()
         application.state.diagnosis_worker = DiagnosisWorker(application.state.session_factory) if diagnosis_worker else None

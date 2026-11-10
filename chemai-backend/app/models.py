@@ -594,5 +594,6 @@ from . import ocr_models  # noqa: E402,F401
 from . import student_models  # noqa: E402,F401
 
 from . import parent_models  # noqa: E402,F401
+from .agent import tool_models  # noqa: E402,F401
 
 from .services import parent_events  # noqa: E402,F401

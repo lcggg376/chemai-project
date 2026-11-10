@@ -177,14 +177,19 @@ def clear_legacy_pointer(session, bank_id, question_ids=None):
 @router.delete("/{bank_id}", status_code=204)
 def delete_bank(bank_id: PositiveID, session: DB, principal: BankUser):
     bank = bank_for_write(session, principal, bank_id)
+    with write_transaction(session):
+        delete_bank_folder(session, bank)
+    return Response(status_code=204)
+
+
+def delete_bank_folder(session, bank):
+    """Shared transaction-free mutation; caller owns authorization and commit."""
     if bank.is_system:
         raise HTTPException(409, "系统预设题库不能删除")
-    with write_transaction(session):
-        clear_legacy_pointer(session, bank_id)
-        session.execute(delete(Member).where(Member.bank_id == bank_id))
-        session.execute(delete(Share).where(Share.bank_id == bank_id))
-        session.delete(bank)
-    return Response(status_code=204)
+    clear_legacy_pointer(session, bank.bank_id)
+    session.execute(delete(Member).where(Member.bank_id == bank.bank_id))
+    session.execute(delete(Share).where(Share.bank_id == bank.bank_id))
+    session.delete(bank)
 
 
 @router.get("/{bank_id}/questions")

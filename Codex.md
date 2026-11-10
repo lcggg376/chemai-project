@@ -77,3 +77,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 学生ReAct Agent
 
 核心新增于 `chemai-backend/app/agent/`：JWT后限流Gateway、单Agent工具/观察循环、学生学习工具及既有化学辅导、持久SSE与多步工具历史、三级记忆及AsyncSqliteStore、脱敏JSONL审计、Provider主动健康探测/熔断/故障切换。练习、复习和强化题目可打开助教弹窗并保留草稿；答案检查只给学习反馈，不写正式成绩。兼容迁移0011仅在隔离库验收，正常业务库未升级。按用户最新要求遵循29号知识辅导逻辑，额外知识条目、独立知识查询工具、审核门及知识向量索引已撤回；真实DeepSeek合成链路通过两步工具和流式正文。配置、迁移及边界见 `chemai-backend/docs/student-agent.md`，逐场景记录见 `openspec/changes/add-student-react-tutor-agent/verification.md`；变更暂不归档。
+
+## Agent出题与题库七工具
+
+`chemai-backend/app/agent/tools/`提供独立教师注册表：search_exam_bank、generate_questions、save_to_bank、show_exam_workbench、list_banks、delete_bank、web_search；原学生导出保持兼容。包含严格参数/结果Schema、JWT工具运行及限次/去重、本人及有效分享题源的SQL→Chroma→联网检索、RAG草稿与公式规范化/审核、草稿版本、教师确认保存/审批删除及幂等回执。删除保留题目实体。新增兼容迁移0012仅供显式升级，正常业务库未自动升级。此次按用户七工具范围实施，完整教师聊天/UI、考试列表及文档/DOCX导入不在本次交付；不恢复独立知识条目。参数、API及真实供应商未验收边界见 `chemai-backend/docs/agent-question-bank-tools.md`，验收见 `openspec/changes/add-agent-question-bank-tools/verification.md`。
