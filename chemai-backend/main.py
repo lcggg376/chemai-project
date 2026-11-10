@@ -99,6 +99,8 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     application.include_router(student_router)
     application.include_router(family_router)
     application.include_router(student_learning_router)
+    from app.agent.api import router as agent_router
+    application.include_router(agent_router)
     from app.banks import router as banks_router
     application.include_router(banks_router, prefix="/api/banks")
     application.include_router(banks_router, prefix="/api/exam-banks", include_in_schema=False)

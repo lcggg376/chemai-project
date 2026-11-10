@@ -22,6 +22,7 @@ let alive=true,generation=0,timer,lastURL=route.value.url
 const title=computed(()=>route.value.title)
 function write(path,replace=false){const target=studentRoute(path);history[replace?'replaceState':'pushState']({student:true},'',target.url);route.value=target;lastURL=target.url;window.dispatchEvent(new Event('student-route-changed'));window.scrollTo(0,0)}
 function navigate(path,replace=false){if(!window.dispatchEvent(new CustomEvent('practice-navigation',{cancelable:true,detail:{proceed:()=>write(path,replace)}})))return false;write(path,replace);return true}
+function agentNavigate(event){navigate(studentNext(event.detail))}
 function sync(){route.value=studentRoute(location.pathname+location.search);lastURL=route.value.url}
 function pop(){const target=location.pathname+location.search;if(!window.dispatchEvent(new CustomEvent('practice-navigation',{cancelable:true,detail:{proceed:()=>write(target)}}))){history.pushState({student:true},'',lastURL);return}sync();window.dispatchEvent(new Event('student-route-changed'))}
 async function api(path,options={}){
@@ -51,8 +52,8 @@ function returnPath(){
  return '/student/home'
 }
 function introduced(){localStorage.setItem('student-intro:'+user.value.account_id,'1');intro.value=false}
-onMounted(()=>{if(!family&&route.value.page!=='login')write(route.value.url,true);identity();window.addEventListener('popstate',pop);window.addEventListener('student-location',sync);window.addEventListener('student-practice-close',practiceClosed);window.addEventListener('focus',badges);window.addEventListener('review-updated',badges);timer=setInterval(badges,30000)})
-onBeforeUnmount(()=>{activityTracker?.stop();alive=false;generation++;clearInterval(timer);window.removeEventListener('popstate',pop);window.removeEventListener('student-location',sync);window.removeEventListener('student-practice-close',practiceClosed);window.removeEventListener('focus',badges);window.removeEventListener('review-updated',badges)})
+onMounted(()=>{if(!family&&route.value.page!=='login')write(route.value.url,true);identity();window.addEventListener('popstate',pop);window.addEventListener('student-location',sync);window.addEventListener('student-agent-navigate',agentNavigate);window.addEventListener('student-practice-close',practiceClosed);window.addEventListener('focus',badges);window.addEventListener('review-updated',badges);timer=setInterval(badges,30000)})
+onBeforeUnmount(()=>{activityTracker?.stop();alive=false;generation++;clearInterval(timer);window.removeEventListener('popstate',pop);window.removeEventListener('student-location',sync);window.removeEventListener('student-agent-navigate',agentNavigate);window.removeEventListener('student-practice-close',practiceClosed);window.removeEventListener('focus',badges);window.removeEventListener('review-updated',badges)})
 </script>
 
 <template>

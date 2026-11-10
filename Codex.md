@@ -73,3 +73,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## 家长端与站内通知
 
 新增家长 `/parent/` 三 Tab、邀请注册、多子女、安全报告与版本周报、家长持久 SSE 助教，以及学生 `/student/messages`、教师 `/notifications` 班级公告。通知覆盖正式考试出分／修订、原四类预警、周报、练习发布、计划启用、学生每日到期提醒及公告，外部渠道未接入。兼容迁移0010仅在隔离库验证；部署和回滚见 `chemai-backend/docs/parent-portal.md`，验收见 `openspec/changes/add-parent-portal-and-notifications/verification.md`。
+
+## 学生ReAct Agent
+
+核心新增于 `chemai-backend/app/agent/`：JWT后限流Gateway、单Agent工具/观察循环、学生学习工具及既有化学辅导、持久SSE与多步工具历史、三级记忆及AsyncSqliteStore、脱敏JSONL审计、Provider主动健康探测/熔断/故障切换。练习、复习和强化题目可打开助教弹窗并保留草稿；答案检查只给学习反馈，不写正式成绩。兼容迁移0011仅在隔离库验收，正常业务库未升级。按用户最新要求遵循29号知识辅导逻辑，额外知识条目、独立知识查询工具、审核门及知识向量索引已撤回；真实DeepSeek合成链路通过两步工具和流式正文。配置、迁移及边界见 `chemai-backend/docs/student-agent.md`，逐场景记录见 `openspec/changes/add-student-react-tutor-agent/verification.md`；变更暂不归档。

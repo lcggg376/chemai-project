@@ -2,6 +2,10 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import {dialogFocus as vDialogFocus} from './dialogFocus.js'
 import { render } from './formula.js'
+import StudentChat from './StudentChat.vue'
+const tutor=ref(false),tutorContext=ref(null)
+async function askTutor(){await act(async()=>{await saveDraft();tutorContext.value={mode:current.value.mode||'adaptive',session_id:current.value.session_id,item_id:item.value.item_id,expected_revision:current.value.revision,draft:(text.value+'\n'+process.value).slice(0,8000)};tutor.value=true})}
+function tutorNavigate(path){tutor.value=false;window.dispatchEvent(new CustomEvent('student-agent-navigate',{detail:path}))}
 const props = defineProps({api:Function,user:Object,initialSessionId:Number,embedded:Boolean})
 const emit = defineEmits(['close','updated'])
 const studentPortal=()=>props.user.role==='student'&&location.pathname.startsWith('/student/')
@@ -103,6 +107,7 @@ onMounted(async()=>{
   await load()
   const saved=props.initialSessionId||(!studentPortal()&&sessionStorage.getItem('chemai_practice_'+props.user.account_id))
   if(saved)try{await open(await request('/sessions/'+saved))}catch(e){sessionStorage.removeItem('chemai_practice_'+props.user.account_id);if(props.initialSessionId)throw e}
+  if(studentPortal()&&current.value&&prefill.get('question_item')){const pos=current.value.items.findIndex(i=>i.item_id===Number(prefill.get('question_item')));if(pos>=0){position.value=pos;loadText()}}
   if(studentPortal()&&current.value&&prefill.get('question')){position.value=Math.min(current.value.items.length-1,Number(prefill.get('question'))-1);loadText();persistLocation()}
  })
  initialized=true
@@ -119,6 +124,7 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
 </script>
 
 <template>
+ <div v-if="tutor" class="agent-dialog-mask" @keydown.esc="tutor=false"><section v-dialog-focus class="agent-dialog" role="dialog" aria-modal="true" aria-label="当前题目助教"><StudentChat :api="api" :route="{query:null}" :learning-context="tutorContext" embedded @close="tutor=false" @navigate="tutorNavigate" /></section></div>
 <section class="practice" :aria-busy="busy">
  <div v-if="leaveDialog" class="practice-leave-mask"><section v-dialog-focus role="dialog" aria-modal="true" aria-label="离开练习前保存" class="practice-leave-dialog"><h2>答案还没同步</h2><p>保存草稿后再离开，下次可以接着做。</p><p v-if="error" role="alert" class="error">{{error}}</p><button class="primary" :disabled="busy" @click="leave(true)">保存草稿并离开</button><button class="secondary" :disabled="busy" @click="leave(false)">放弃未同步内容</button><button class="secondary" :disabled="busy" @click="leaveDialog=false;leaveAction=null">继续编辑</button></section></div>
  <p v-if="error" class="error" role="alert">{{error}} <button class="text-button" :disabled="busy" @click="refresh">刷新状态</button></p>
@@ -148,7 +154,7 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
   <p v-if="current.state==='awaiting_review'" class="practice-note">已结束作答，等待教师复核。未确认题目不视为错误，正式报告将在复核后更新。</p>
   <p v-if="current.ended_reason==='student_finished'" class="muted">本次提前结束，未提交题目不计分。</p>
   <section v-if="item" class="practice-card practice-question">
-   <div class="practice-toolbar"><span class="eyebrow">第{{position+1}}题 / 已出{{current.items.length}}题</span><span v-if="item.question" class="tag">{{typeNames[item.question.question_type]}} · {{labels[item.question.difficulty]}}</span></div>
+   <div class="practice-toolbar"><button v-if="studentPortal()&&!item.restricted" class="secondary" :disabled="busy" @click="askTutor">问问助教</button><span class="eyebrow">第{{position+1}}题 / 已出{{current.items.length}}题</span><span v-if="item.question" class="tag">{{typeNames[item.question.question_type]}} · {{labels[item.question.difficulty]}}</span></div>
    <p class="small muted">{{item.reason.knowledge_point}} · {{item.reason.strategy}} <template v-if="!current.mode||current.mode==='adaptive'">· {{item.reason.sample_count?('最近'+item.reason.sample_count+'题正确率 '+Math.round(item.reason.accuracy*100)+'%'):'暂无历史，以中等ZPD冷启动'}}{{item.reason.fallback?' · 题量不足，已用邻近难度补位':''}}</template></p>
    <p v-if="item.restricted" class="practice-note">本题已撤回或不可用，内容限制展示。未提交时可获取替代题。</p>
    <template v-if="item.question">
@@ -173,3 +179,5 @@ onBeforeUnmount(()=>{live=false;clearInterval(timer);window.removeEventListener(
 <style scoped>.practice-leave-mask{position:fixed;inset:0;z-index:90;background:#00214766;display:grid;place-items:center;padding:20px}.practice-leave-dialog{background:white;border-radius:16px;max-width:440px;padding:24px}.practice-leave-dialog button{margin:6px}
 .practice{max-width:1000px;margin:0 auto}.practice-card{background:#fff;border:1px solid #dde3e7;border-radius:12px;padding:26px;margin-bottom:22px}.practice-card h2{font-size:21px;margin:0 0 14px}.practice-card h3{font-size:17px}.practice label{display:block;margin:14px 0;color:#273f50}.practice input:not([type=checkbox]):not([type=radio]),.practice select,.practice textarea{display:block;width:100%;margin-top:7px;padding:11px;border:1px solid #c7d1d8;border-radius:7px;font:inherit;background:white}.practice fieldset{border:1px solid #dde3e7;border-radius:7px;padding:12px}.practice fieldset.practice-answer{border:0;padding:0}.practice-check{white-space:nowrap;display:inline-flex!important;gap:7px;margin:8px 15px 8px 0!important;align-items:center}.practice-check input[type=checkbox]{width:auto;flex:0 0 auto;padding:0;margin:0}.practice-row{display:flex;gap:22px;flex-wrap:wrap;margin:14px 0}.practice-row>label,.practice-row>fieldset{flex:1;min-width:140px}.practice-toolbar{display:flex;align-items:center;gap:12px;justify-content:space-between;margin:12px 0;flex-wrap:wrap}.practice-option{display:flex!important;gap:14px;border:1px solid #ccd6df;border-radius:8px;padding:17px;cursor:pointer}.practice-option.chosen{border:2px solid #123247;background:#f0f7f7}.practice-option input{accent-color:#123247}.practice-summary{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:18px 0}.practice-summary>div{background:#eef3f5;padding:18px;border-radius:10px}.practice-summary small,.practice-summary strong{display:block}.practice-summary strong{font-size:25px;margin-top:8px;color:#15394e}.practice-note,.practice-preview{background:#edf5f4;border-left:3px solid #287b78;padding:16px}.practice-feedback{background:#f5f7f9;border-radius:8px;padding:18px;margin-top:22px;overflow-wrap:anywhere}.practice-review{border-top:1px solid #ccd6df;margin-top:20px}.practice-stem{font-size:19px;line-height:1.9;margin:26px 0;overflow-wrap:anywhere}.practice-list-row{display:flex;align-items:center;gap:14px;justify-content:space-between;border-top:1px solid #e8edef;padding:18px 0}.practice-students{max-height:220px;overflow:auto}.practice-students label{display:inline-flex;margin:8px 15px 8px 0;gap:7px}.practice-tags{display:flex;flex-wrap:wrap;gap:6px}.sr-only{position:absolute;clip:rect(0,0,0,0);width:1px;height:1px;overflow:hidden}.practice :deep(.katex-display){overflow-x:auto;overflow-y:hidden}.practice button:focus-visible,.practice input:focus-visible,.practice textarea:focus-visible{outline:3px solid #4a9b94;outline-offset:3px}@media(max-width:600px){.practice-card{padding:17px}.practice-summary{gap:7px}.practice-summary>div{padding:11px}.practice-summary strong{font-size:20px}.practice-list-row{align-items:flex-start;flex-wrap:wrap}.practice-row{gap:10px}.practice-row>fieldset{flex-basis:100%}.practice-stem{font-size:17px}.practice-option{padding:13px}.practice-toolbar .primary{flex-grow:1}}
 </style>
+
+<style scoped>.agent-dialog-mask{position:fixed;inset:0;background:#00214766;z-index:90;display:flex;justify-content:center;padding:16px}.agent-dialog{background:#faf8f5;width:min(900px,100%);overflow:auto;border-radius:18px;padding:18px}@media(max-width:430px){.agent-dialog-mask{padding:4px}.agent-dialog{padding:10px}}</style>

@@ -31,6 +31,23 @@ class StudentRun(Owned, Base):
     token = mapped_column(String(64))
     lease_until = mapped_column(UTCDateTime())
     auth_version = mapped_column(Integer, nullable=False, default=0)
+    protocol_version = mapped_column(Integer, nullable=False, default=1, server_default='1')
+
+
+class StudentToolInvocation(Base):
+    __tablename__ = 'student_tool_invocations'
+    __table_args__ = (UniqueConstraint('run_id', 'tool_call_id', name='uq_student_tool_run_call'),)
+    invocation_id = mapped_column(Integer, primary_key=True)
+    run_id = mapped_column(Integer, ForeignKey('student_runs.run_id'), nullable=False, index=True)
+    tool_call_id = mapped_column(String(100), nullable=False)
+    step = mapped_column(Integer, nullable=False)
+    name = mapped_column(String(80), nullable=False)
+    args_hash = mapped_column(String(64), nullable=False)
+    arguments = mapped_column(JSON, nullable=False)
+    state = mapped_column(String(20), nullable=False, default='started')
+    result = mapped_column(JSON)
+    started_at = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    ended_at = mapped_column(UTCDateTime())
 
 
 class StudentMessage(Owned, Base):

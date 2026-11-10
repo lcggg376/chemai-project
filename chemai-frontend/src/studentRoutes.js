@@ -24,7 +24,7 @@ export function studentRoute(input='/student/home'){
  if(path==='/student/login')page={page:'login',title:'学生登录'}
  if(!page)return studentRoute('/student/home')
  const params=new URLSearchParams()
- const numeric=new Set(['page','session','expanded','record_id','plan_id','conversation','day','assignment_page','question'])
+ const numeric=new Set(['page','session','expanded','record_id','plan_id','conversation','day','assignment_page','question','question_item'])
  for(const [key,value] of url.searchParams){
   if(numeric.has(key)&&validID(value))params.set(key,value)
   else if(key==='kp'&&value.length<=100)params.set(key,value)

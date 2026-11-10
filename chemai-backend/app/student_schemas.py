@@ -30,10 +30,19 @@ class Title(Strict):
     title: str = Field(min_length=1, max_length=100)
 
 
+class LearningContext(Strict):
+    mode: Literal['adaptive', 'review', 'reinforcement']
+    session_id: ID
+    item_id: ID
+    draft: str = Field(default='', max_length=8000)
+    expected_revision: int | None = Field(default=None, ge=0, strict=True)
+
+
 class Send(Strict):
     text: str = Field(min_length=1, max_length=8000)
     request_key: Key
     attachment_id: ID | None = None
+    learning_context: LearningContext | None = None
 
 
 class AttachmentEdit(Version):

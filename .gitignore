@@ -12,6 +12,7 @@ __pycache__/
 *.db-shm
 chemai-backend/data/ocr-private/
 chemai-backend/data/student-private/
+chemai-backend/data/agent-private/
 qa-artifacts/
 
 # Downloaded development tools, unpacked upstream source, and verification output.

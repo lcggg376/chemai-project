@@ -36,7 +36,11 @@ def new_run(db, user, kind, key, client, payload, conversation_id=None):
         payload=jsonable_encoder(payload), auth_version=user.token_version, conversation_id=conversation_id)
     db.add(obj)
     db.flush()
-    event(db, obj, 'accepted', {'run_id': obj.run_id})
+    if kind == 'chat':
+        from .agent.gateway import consume
+        consume(db, user)
+        obj.protocol_version = 2
+    event(db, obj, 'accepted', {'run_id': obj.run_id, 'protocol_version': obj.protocol_version or 1})
     return obj, True
 
 
@@ -73,7 +77,18 @@ def conversation(conversation_id: PositiveID, db: DB, user: User):
     obj = conversation_guard(db, user, conversation_id)
     messages = db.scalars(select(StudentMessage).where(StudentMessage.conversation_id == conversation_id).order_by(StudentMessage.message_id)).all()
     runs = db.scalars(select(StudentRun).where(StudentRun.conversation_id == conversation_id).order_by(StudentRun.run_id)).all()
-    return {'conversation_id': conversation_id, 'title': obj.title,
+    from .student_models import StudentToolInvocation
+    calls = db.scalars(select(StudentToolInvocation).join(StudentRun).where(
+        StudentRun.conversation_id == conversation_id).order_by(StudentToolInvocation.invocation_id)).all()
+    cursors = {str(r.run_id): db.scalar(select(func.max(StudentChatEvent.sequence)).where(StudentChatEvent.run_id == r.run_id)) or 0 for r in runs}
+    displays = db.scalars(select(StudentChatEvent).join(StudentRun).where(
+        StudentRun.conversation_id == conversation_id, StudentChatEvent.kind.in_(['navigate', 'tool_result']))
+        .order_by(StudentChatEvent.event_id)).all()
+    run_states = {r.run_id: r.state for r in runs}
+    return {'conversation_id': conversation_id, 'title': obj.title, 'event_cursors': cursors,
+        'display_events': [{'kind': e.kind, 'run_id': e.run_id, **e.data} for e in displays if not e.data.get('tool_call_id')],
+        'tool_invocations': [{'run_id': c.run_id, 'tool_call_id': c.tool_call_id, 'name': c.name,
+            'step': c.step, 'state': ('interrupted' if c.state == 'started' and run_states[c.run_id] not in ('pending', 'running') else c.state), **(c.result or {})} for c in calls],
         'messages': [{'message_id': m.message_id, 'role': m.role, 'text': m.text, 'run_id': m.run_id} for m in messages],
         'runs': [run_info(r) for r in runs]}
 
@@ -105,7 +120,16 @@ def send(conversation_id: PositiveID, data: Send, db: DB, user: User):
             if attachment.state != 'confirmed':
                 raise HTTPException(409, '请先核对并确认图片文字')
             text += '\n学生已核对的图片文字（仅供参考）：\n'+attachment.text
-        run, fresh = new_run(db, user, 'chat', data.request_key, data.model_dump(), {'text': text}, conversation_id)
+        from .agent.context import resolve
+        reference = data.learning_context.model_dump() if data.learning_context else None
+        if reference:
+            resolved = resolve(db, user, reference)
+            reference = resolved['reference']
+        fingerprint = data.model_dump()
+        if data.attachment_id:
+            fingerprint['attachment_revision'] = attachment.revision
+        run, fresh = new_run(db, user, 'chat', data.request_key, fingerprint,
+            {'text': text, 'learning_context': reference}, conversation_id)
         if fresh:
             db.add(StudentMessage(account_id=user.account_id, conversation_id=conversation_id, run_id=run.run_id, role='user', text=text))
             db.add(StudentMessage(account_id=user.account_id, conversation_id=conversation_id, run_id=run.run_id, role='assistant', text=''))

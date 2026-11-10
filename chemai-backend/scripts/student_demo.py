@@ -35,6 +35,7 @@ if not path.is_relative_to((root/'qa-artifacts/student').resolve()) or path.suff
     parser.error('只允许 qa-artifacts/student 下的新隔离.db')
 marker = path.with_suffix('.ids.json')
 mode = 'real' if args.real_providers else 'fixture'
+os.environ['AGENT_STORAGE_DIR']=str(path.parent/(path.stem+'-agent'))
 if args.resume:
     if not marker.is_file() or json.loads(marker.read_text(encoding='utf-8')).get('mode') != mode:
         parser.error('必须为本脚本相同模式创建的隔离库')
@@ -105,6 +106,23 @@ if not args.real_providers:
             time.sleep(.35)
             yield chunk
     student_tasks.stream_model = stream
+    from app.agent import runtime as agent_runtime
+    class FixtureModel:
+        def __init__(self,*args): pass
+        def complete(self,messages,tools=None):
+            if tools:
+                observed=[m for m in messages if m['role']=='tool']
+                if not observed and any('检查我的答案' in m.get('content','') for m in messages if m['role']=='user'):
+                    return {'tool_calls':[{'function':{'name':'check_answer','arguments':'{"answer":"我的解题步骤"}'}}]}
+                if observed and any('check_answer' in str(m.get('tool_calls','')) for m in messages):
+                    return {'role':'assistant','content':''}
+                if len(observed)==0:
+                    return {'tool_calls':[{'function':{'name':'diagnose_weakness','arguments':'{}'}}]}
+                if len(observed)==1:
+                    return {'tool_calls':[{'function':{'name':'recommend_practice','arguments':'{"knowledge_point":"化学式"}'}}]}
+            return {'role':'assistant','content':'{"feedback":"先核对单位与已知条件","error_location":"检查量的对应关系","next_hint":"题目给了哪些已知量？"}'}
+        def stream(self,messages): return stream(messages)
+    agent_runtime.Model=FixtureModel
     student_tasks.model_json = lambda prompt,payload: {'title':'合成夹具 · 七日建议','tasks':[
         {'day':n,'knowledge_point':payload['knowledge_points'][0],'count':3,'mode':'adaptive','source_id':None} for n in range(1,8)]}
     student_tasks.BaiduOCR.recognize = lambda self,path: {'text':'H20：请核对并更正为 H2O','needs_review':True,'provider':'fixture'}
