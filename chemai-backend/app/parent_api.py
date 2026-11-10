@@ -92,6 +92,7 @@ def plan(student_id: PositiveID, plan_id: PositiveID, db: DB, user: User):
         raise HTTPException(404, '事项不可用')
     content = obj.content or {}
     return {'plan_id': plan_id, 'state': obj.state, 'title': content.get('title'), 'read_only': True,
+        'origin': '教师推送' if obj.origin_kind == 'teacher' else '个人AI建议',
         'tasks': [{k: t.get(k) for k in ('day', 'knowledge_point', 'count', 'mode')} for t in content.get('tasks', [])]}
 
 

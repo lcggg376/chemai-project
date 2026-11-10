@@ -155,11 +155,8 @@ def contexts(db: DB, user: User):
 
 
 def validate_assignment(db, user, data):
-    engine.role(user, 'teacher')
-    for ident in set(data.student_ids):
-        if not engine.relationship_valid(db, ident, user.profile_id, user.school_id):
-            raise HTTPException(404, '学生不在当前任教范围')
-    return {k: v for k, v in data.model_dump().items() if k in Config.model_fields}
+    from .services.practice_assignments import validate
+    return validate(db, user, data.student_ids, {k: v for k, v in data.model_dump().items() if k in Config.model_fields})
 
 
 @router.post('/assignments/preview')
@@ -167,35 +164,20 @@ def preview(data: Assignment, db: DB, user: User):
     config = validate_assignment(db, user, data)
     results = []
     for ident in dict.fromkeys(data.student_ids):
-        obj = PracticeSession(student_id=ident, teacher_id=user.profile_id, school_id=user.school_id,
-                              config=config, revision=0, session_id=-1)
-        params = engine.parameters(db, obj)
-        count = len(engine.candidates(db, obj, params))
-        results.append({'student_id': ident, 'parameters': params, 'candidate_count': count,
+        from .services.practice_assignments import preview_student
+        result = preview_student(db, user, ident, config)
+        count = result['candidate_count']
+        results.append({**result,
             'notice': '将AI生成，审核后交付；题库仅作兜底' if count < data.target_count else 'AI生成优先，题库可兜底'})
     return {'config': config, 'students': results}
 
 
 @router.post('/assignments', status_code=201)
 def publish(data: Assignment, db: DB, user: User):
+    from .services.practice_assignments import publish as publish_assignment
     with engine.transaction(db):
         config = validate_assignment(db, user, data)
-        old = db.scalar(select(PracticeAssignment).where(PracticeAssignment.teacher_id == user.profile_id,
-            PracticeAssignment.request_key == data.request_key))
-        hashed = engine.digest(data.model_dump())
-        if old:
-            if old.request_hash != hashed:
-                raise HTTPException(409, '发布标识参数冲突')
-            obj = old
-        else:
-            obj = PracticeAssignment(school_id=user.school_id, teacher_id=user.profile_id, config=config,
-                request_key=data.request_key, request_hash=hashed)
-            db.add(obj)
-            db.flush()
-            for ident in dict.fromkeys(data.student_ids):
-                db.add(PracticeRecipient(assignment_id=obj.assignment_id, student_id=ident))
-            db.add(PracticeReviewEvent(session_id=None, teacher_id=user.profile_id,
-                detail={'action': 'assign_practice', 'assignment_id': obj.assignment_id, 'students': data.student_ids}))
+        obj = publish_assignment(db, user, data.student_ids, config, data.request_key, engine.digest(data.model_dump()))
     return assignment_info(db, obj, user)
 
 

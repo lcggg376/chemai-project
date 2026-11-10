@@ -86,7 +86,14 @@ def emit_warning(db, warning):
 
 def current_payload(db, obj):
     payload = dict(obj.payload)
-    if obj.kind == 'warning':
+    if obj.kind == 'teacher_plan':
+        from ..student_models import StudentPlan
+        from .adaptive_practice import relationship_valid
+        plan = db.get(StudentPlan, payload.get('plan_id'))
+        valid = bool(plan and relationship_valid(db, obj.student_id, plan.created_by_teacher_id))
+        payload['available'] = valid
+        payload['body'] = payload.get('body', '') if valid else '教师计划的任教范围已失效，不能启用或开始新任务。'
+    elif obj.kind == 'warning':
         w = db.get(WarningLog, payload.get('warning_id'))
         if w:
             payload = warning_payload(w)

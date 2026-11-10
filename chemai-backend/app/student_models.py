@@ -82,8 +82,15 @@ class StudentAttachment(Owned, Base):
 
 class StudentPlan(Owned, Base):
     __tablename__ = 'student_plans'
+    __table_args__ = (
+        UniqueConstraint('source_draft_id', 'source_revision', 'account_id', name='uq_student_plan_teacher_version'),
+        CheckConstraint("(origin_kind = 'personal' AND run_id IS NOT NULL AND source_draft_id IS NULL AND created_by_teacher_id IS NULL AND source_revision IS NULL) OR (origin_kind = 'teacher' AND run_id IS NULL AND source_draft_id IS NOT NULL AND created_by_teacher_id IS NOT NULL AND source_revision IS NOT NULL AND source_revision > 0)", name='plan_origin'),)
     plan_id = mapped_column(Integer, primary_key=True)
-    run_id = mapped_column(Integer, ForeignKey('student_runs.run_id'), nullable=False, unique=True)
+    run_id = mapped_column(Integer, ForeignKey('student_runs.run_id'), unique=True)
+    origin_kind = mapped_column(String(20), nullable=False, default='personal', server_default='personal')
+    created_by_teacher_id = mapped_column(ForeignKey('teachers.teacher_id'))
+    source_draft_id = mapped_column(ForeignKey('agent_plan_drafts.draft_id'))
+    source_revision = mapped_column(Integer)
     state = mapped_column(String(20), nullable=False, default='generating')
     revision = mapped_column(Integer, nullable=False, default=0)
     basis_hash = mapped_column(String(64), nullable=False)

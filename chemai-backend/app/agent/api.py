@@ -1,5 +1,5 @@
 """JWT teacher tool adapter and safe provider operational metadata."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from ..api import DB
 from ..student_api import User
 from ..services.diagnosis import write_transaction
@@ -11,6 +11,9 @@ from .tools import contracts as tc
 from .tools.common import Context, identity, own_draft, draft_view
 from .tools import authoring, mutations
 from .tool_models import ToolRun, ToolDraft, ToolAction
+from .tools.management_access import ManagementContext, actor
+from .tools import management_contracts as mc, diagnostics, plan_tools, practice_tools
+from .management_models import PlanDraft
 from sqlalchemy import select
 
 router = APIRouter(prefix='/api/agent', tags=['Agent运行状态'])
@@ -38,8 +41,8 @@ def probe(db: DB, user: User):
 
 @router.get('/tools')
 def tools_catalog(db: DB, user: User):
-    identity(db, user)
-    return {'tools': teacher_tools.catalog()}
+    actor(db, user)
+    return {'tools': teacher_tools.catalog('Parent' if user.role == 'parent' else 'Teacher')}
 
 
 @router.post('/tool-runs', status_code=201)
@@ -49,21 +52,21 @@ def new_tool_run(data: tc.NewRun, db: DB, user: User):
 
 @router.get('/tool-runs/{run_id}')
 def tool_run(run_id: str, db: DB, user: User):
-    identity(db, user)
-    run = db.get(ToolRun, run_id)
-    if run is None or run.account_id != user.account_id:
-        raise HTTPException(404, '工具运行不存在')
+    ctx = ManagementContext(db, user, run_id)
+    run = ctx.current(allow_expired=True)
     drafts = db.scalars(select(ToolDraft).where(ToolDraft.run_id == run_id, ToolDraft.account_id == user.account_id).order_by(ToolDraft.created_at, ToolDraft.draft_id))
     actions = db.scalars(select(ToolAction).where(ToolAction.run_id == run_id, ToolAction.account_id == user.account_id))
-    calls = {key: {**v, 'result': teacher_tools.visible_observation(Context(db, user, run_id), v.get('result'))}
+    calls = {key: {**v, 'result': teacher_tools.visible_observation(ctx, v.get('result'))}
              for key, v in run.calls.items()}
+    plans = db.scalars(select(PlanDraft).where(PlanDraft.account_id == user.account_id, PlanDraft.run_id == run_id)).all() if user.role == 'teacher' else []
     return {'run_id': run_id, 'calls': calls, 'drafts': [draft_view(d) for d in drafts],
-            'actions': [action_view(a) for a in actions], 'expires_at': run.expires_at}
+            'plan_drafts': [plan_tools.view(ctx, p) for p in plans if safe_plan(ctx, p)],
+            'actions': [action_view(a) for a in actions if safe_action(ctx, a)], 'expires_at': run.expires_at}
 
 
 @router.post('/tool-runs/{run_id}/calls', response_model=tc.Result)
 def call_tool(run_id: str, data: tc.Call, db: DB, user: User):
-    return teacher_tools.execute(Context(db, user, run_id), data.tool, data.arguments, data.call_id)
+    return teacher_tools.execute(ManagementContext(db, user, run_id), data.tool, data.arguments, data.call_id)
 
 
 @router.get('/tool-drafts/{draft_id}', response_model=tc.DraftView)
@@ -91,10 +94,60 @@ def action_view(row):
             'receipt': row.receipt, 'expires_at': row.expires_at.isoformat()}
 
 
+def safe_action(ctx, row):
+    if row.kind != 'assign_adaptive_practice':
+        return True
+    try:
+        practice_tools.own_preview(ctx, row.payload['preview_id'])
+        return True
+    except HTTPException:
+        return False
+
+
 @router.get('/tool-actions/{action_id}', response_model=tc.ActionResult)
 def read_action(action_id: str, db: DB, user: User):
     identity(db, user)
     row = db.get(ToolAction, action_id)
     if row is None or row.account_id != user.account_id:
         raise HTTPException(404, '动作不存在')
+    if row.kind == 'assign_adaptive_practice':
+        practice_tools.own_preview(Context(db, user, row.run_id), row.payload['preview_id'])
     return action_view(row)
+
+
+def safe_plan(ctx, row):
+    try:
+        plan_tools.own(ctx, row.draft_id)
+        return True
+    except HTTPException:
+        return False
+
+
+@router.get('/plan-drafts/{draft_id}', response_model=mc.PlanResult)
+def read_plan_draft(draft_id: str, db: DB, user: User):
+    identity(db, user)
+    ctx = Context(db, user, '')
+    return plan_tools.view(ctx, plan_tools.own(ctx, draft_id))
+
+
+@router.put('/plan-drafts/{draft_id}', response_model=mc.PlanResult)
+def edit_plan_draft(draft_id: str, data: mc.EditPlan, db: DB, user: User):
+    return plan_tools.edit(Context(db, user, ''), draft_id, data)
+
+
+@router.get('/practice-previews/{preview_id}', response_model=mc.AssignmentResult)
+def practice_preview(preview_id: str, db: DB, user: User, offset: int = Query(0, ge=0, le=2**31-1), limit: int = Query(20, ge=1, le=100)):
+    page = mc.Page(offset=offset, limit=limit)
+    ctx = Context(db, user, '')
+    return practice_tools.view(ctx, practice_tools.own_preview(ctx, preview_id), page.offset, page.limit)
+
+
+@router.post('/student-query', response_model=mc.StudentsResult)
+def students_page(data: mc.Students, db: DB, user: User):
+    """Trusted read pagination, not an extra model tool or an invocation quota bypass."""
+    identity(db, user)
+    # A short-lived run is unnecessary for a pure authorized page read.
+    class ReadContext(Context):
+        def guard(self):
+            identity(self.db, self.user)
+    return diagnostics.show_students(ReadContext(db, user, ''), data)

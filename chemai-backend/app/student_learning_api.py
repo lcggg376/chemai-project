@@ -245,9 +245,16 @@ def plan_info(db, obj):
         states[link.task_key] = {'session_id': session.session_id,
             'confirmed_count': count, 'target_count': target,
             'state': 'completed' if session.state == 'completed' and count >= target else session.state if session.state != 'completed' else 'partial'}
-    run = db.get(StudentRun, obj.run_id)
+    run = db.get(StudentRun, obj.run_id) if obj.run_id else None
+    from .models import Teacher, Account
+    teacher = db.get(Teacher, obj.created_by_teacher_id) if obj.created_by_teacher_id else None
+    executable = obj.origin_kind != 'teacher' or practice.relationship_valid(
+        db, db.get(Account, obj.account_id).student_id, obj.created_by_teacher_id)
     return {'plan_id': obj.plan_id, 'state': obj.state, 'revision': obj.revision, 'content': obj.content,
-            'basis': obj.basis, 'origin': '个人AI建议', 'created_at': obj.created_at, 'tasks': states, 'error': run.error}
+            'basis': obj.basis, 'origin': '教师推送' if obj.origin_kind == 'teacher' else '个人AI建议',
+            'origin_kind': obj.origin_kind, 'teacher_name': teacher.display_name if teacher else None,
+            'executable': executable, 'created_at': obj.created_at, 'tasks': states,
+            'error': run.error if run else None if executable else '教师计划的任教范围已失效，不能启用或开始新任务'}
 
 
 @router.get('/plans')
@@ -297,6 +304,8 @@ def plan(plan_id: PositiveID, db: DB, user: User):
 def retry_plan(plan_id: PositiveID, db: DB, user: User):
     with write_transaction(db):
         obj = own(db, StudentPlan, plan_id, user)
+        if obj.origin_kind == 'teacher':
+            raise HTTPException(409, '教师推送计划请联系教师更新，不能由学生重生成')
         run = db.get(StudentRun, obj.run_id)
         if run.state not in ('failed', 'interrupted', 'cancelled'):
             raise HTTPException(409, '当前计划不需要重试')
@@ -310,9 +319,12 @@ def retry_plan(plan_id: PositiveID, db: DB, user: User):
 def activate(plan_id: PositiveID, data: Activate, db: DB, user: User):
     with write_transaction(db):
         obj = own(db, StudentPlan, plan_id, user)
+        if obj.origin_kind == 'teacher':
+            from .agent.tools.plan_tools import teacher_plan_current
+            teacher_plan_current(db, obj, check_basis=obj.state != 'active')
         if obj.state == 'active' and obj.revision == data.expected_revision+1:
             return plan_info(db, obj)
-        if obj.state != 'draft' or obj.revision != data.expected_revision or obj.basis_hash != report(db, user.profile_id, 'all')['basis_hash']:
+        if obj.state != 'draft' or obj.revision != data.expected_revision or (obj.origin_kind != 'teacher' and obj.basis_hash != report(db, user.profile_id, 'all')['basis_hash']):
             raise HTTPException(409, '计划依据或版本已变化，请重新预览生成')
         active = db.scalars(select(StudentPlan).where(StudentPlan.account_id == user.account_id, StudentPlan.state == 'active')).all()
         if active and not data.replace_current:
@@ -330,6 +342,9 @@ def start_task(plan_id: PositiveID, task_key: str, db: DB, user: User):
     from .review_api import plan_guard
     with write_transaction(db):
         obj = own(db, StudentPlan, plan_id, user)
+        if obj.origin_kind == 'teacher':
+            from .agent.tools.plan_tools import teacher_plan_current
+            teacher_plan_current(db, obj)
         if obj.state != 'active':
             raise HTTPException(409, '请先确认活动计划')
         task = next((t for t in obj.content['tasks'] if 'd'+str(t['day']) == task_key), None)

@@ -182,7 +182,7 @@ class Result(Strict):
 
 
 class NewRun(Strict):
-    persona: Literal['Teacher', 'Tutor'] = 'Teacher'
+    persona: Literal['Teacher', 'Tutor', 'Parent'] | None = None
 
 
 class Call(Strict):

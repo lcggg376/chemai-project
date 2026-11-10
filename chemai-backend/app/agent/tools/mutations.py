@@ -93,6 +93,17 @@ def confirm(ctx, action_id, data):
         run = ctx.db.get(ToolRun, row.run_id)
         if run.auth_version != ctx.user.token_version:
             raise HTTPException(409, '动作所属登录已失效')
+        if row.kind == 'assign_adaptive_practice':
+            from .practice_tools import own_preview, confirm_inside
+            own_preview(ctx, row.payload['preview_id'])
+            if row.state in ('succeeded', 'cancelled'):
+                return {'action_id': action_id, 'state': row.state, 'receipt': row.receipt}
+            if row.expires_at <= utcnow():
+                raise HTTPException(409, '确认动作已过期')
+            if not data.approve:
+                row.state = 'cancelled'
+                return {'action_id': action_id, 'state': 'cancelled', 'receipt': None}
+            return confirm_inside(ctx, row)
         if row.state in ('succeeded', 'cancelled'):
             return {'action_id': action_id, 'state': row.state, 'receipt': row.receipt}
         if row.expires_at <= utcnow():

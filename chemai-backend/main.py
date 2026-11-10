@@ -34,6 +34,10 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         application.state.practice_worker = PracticeWorker(application.state.session_factory) if practice_worker else None
         if application.state.practice_worker:
             application.state.practice_worker.start()
+        from app.agent.tools.practice_tools import PreviewWorker
+        application.state.agent_preview_worker = PreviewWorker(application.state.session_factory) if practice_worker else None
+        if application.state.agent_preview_worker:
+            application.state.agent_preview_worker.start()
         from app.services.early_warning import WarningWorker
         enabled = (diagnosis_worker or practice_worker) if warning_worker is None else warning_worker
         application.state.warning_worker = WarningWorker(application.state.session_factory) if enabled else None
@@ -58,6 +62,8 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         try:
             yield
         finally:
+            if application.state.agent_preview_worker:
+                application.state.agent_preview_worker.stop()
             if application.state.parent_worker:
                 application.state.parent_worker.stop()
             if application.state.student_worker:

@@ -168,16 +168,8 @@ def execute(factory, ident, token, stopped=lambda: False):
             raw = model_json('生成个人七日化学学习建议，严格返回JSON：title和tasks数组，恰好day1到7每天一项。'
                 '每项day、knowledge_point、count(1到10)、mode(adaptive/review/reinforcement/assignment)、source_id(无则null)。'
                 '只用给定知识点和可用来源；复习count=1、强化count=3。不得伪造教师任务。', payload)
-            result = PlanContent.model_validate(raw).model_dump()
-            allowed_sources = payload['sources']
-            for task in result['tasks']:
-                if task['knowledge_point'] not in payload['knowledge_points'] or (task['mode'] != 'adaptive' and
-                        task['source_id'] not in allowed_sources.get(task['mode'], [])) or (task['mode'] == 'review' and task['count'] != 1) or (task['mode'] == 'reinforcement' and task['count'] != 3):
-                    raise ValueError('计划范围或任务来源无效，请重新生成')
-                if task['mode'] != 'adaptive':
-                    source = payload['source_details'][task['mode']][str(task['source_id'])]
-                    if task['knowledge_point'] not in source['knowledge_points'] or task['count'] != source.get('target_count', source.get('count')):
-                        raise ValueError('计划目标与真实题源不一致，请重新生成')
+            from .learning_plans import validate_content
+            result = validate_content(raw, payload)
         elif kind == 'attachment':
             path = attachment_path(payload['storage_key'])
             result = BaiduOCR().recognize(path)

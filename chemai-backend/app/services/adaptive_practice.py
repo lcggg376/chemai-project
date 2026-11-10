@@ -115,28 +115,39 @@ def item_guard(db, user, item_id):
 
 
 def evidence(db, student_id, teacher_id):
-    """Return immutable graded evidence; the task creation date is not answer time."""
-    rows = []
+    cache = db.info.get('_agent_practice_preview')
+    if cache and cache['teacher_id'] == teacher_id and student_id in cache['evidence']:
+        return cache['evidence'][student_id]
+    return evidence_many(db, [student_id], teacher_id)[0][student_id]
+
+
+def evidence_many(db, student_ids, teacher_id):
+    """Same evidence policy as a single student, loaded once for a preview batch."""
+    groups = {ident: [] for ident in student_ids}
+    revisions = {ident: [] for ident in student_ids}
     exams = db.execute(select(StudentAnswer, ExamPaperQuestion, ExamRecord).join(
         ExamRecord, ExamRecord.record_id == StudentAnswer.record_id).join(
         ExamPaper, ExamPaper.paper_id == ExamRecord.paper_id).join(
         ExamPaperQuestion, ExamPaperQuestion.item_id == StudentAnswer.item_id).where(
-        ExamRecord.student_id == student_id, ExamPaper.teacher_id == teacher_id,
+        ExamRecord.student_id.in_(student_ids), ExamPaper.teacher_id == teacher_id,
         ExamRecord.completed_at.is_not(None))).all()
     from .exam_evidence import times
     event_times = times(db, [record for _, _, record in exams])
     for answer, item, record in exams:
-        rows.append({'key': f'exam:{answer.answer_id}', 'question_id': item.question_id, 'time': event_times[record.record_id],
-                     'correct': answer.is_correct, 'tags': item.snapshot.get('knowledge_points', [])})
-    practice = db.execute(select(PracticeAnswer, PracticeItem).join(
+        groups[record.student_id].append({'key': f'exam:{answer.answer_id}', 'question_id': item.question_id,
+            'time': event_times[record.record_id], 'correct': answer.is_correct, 'tags': item.snapshot.get('knowledge_points', [])})
+        revisions[record.student_id].append(('exam', answer.answer_id, str(answer.score), str(answer.updated_at)))
+    rows = db.execute(select(PracticeAnswer, PracticeItem, PracticeSession).join(
         PracticeItem, PracticeItem.item_id == PracticeAnswer.item_id).join(
         PracticeSession, PracticeSession.session_id == PracticeItem.session_id).where(
-        PracticeSession.student_id == student_id, PracticeSession.teacher_id == teacher_id,
+        PracticeSession.student_id.in_(student_ids), PracticeSession.teacher_id == teacher_id,
         PracticeAnswer.state == 'confirmed')).all()
-    for answer, item in practice:
-        rows.append({'key': f'practice:{answer.answer_id}', 'question_id': item.question_id, 'time': answer.submitted_at,
-                     'correct': answer.score == 10, 'tags': item.snapshot['knowledge_points']})
-    return sorted(rows, key=lambda r: (r['time'], r['key']), reverse=True)
+    for answer, item, session in rows:
+        groups[session.student_id].append({'key': f'practice:{answer.answer_id}', 'question_id': item.question_id,
+            'time': answer.submitted_at, 'correct': answer.score == 10, 'tags': item.snapshot['knowledge_points']})
+        revisions[session.student_id].append(('practice', answer.answer_id, str(answer.score), answer.revision))
+    return ({ident: sorted(values, key=lambda r: (r['time'], r['key']), reverse=True) for ident, values in groups.items()},
+            {ident: sorted(values) for ident, values in revisions.items()})
 
 
 def zpd(rows):

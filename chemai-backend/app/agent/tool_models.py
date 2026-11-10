@@ -12,6 +12,7 @@ class ToolRun(Base):
     auth_version: Mapped[int] = mapped_column()
     persona: Mapped[str] = mapped_column(String(20))
     calls: Mapped[dict] = mapped_column(JSON, default=dict)
+    scope: Mapped[dict] = mapped_column(JSON, default=dict, server_default='{}')
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(UTCDateTime())
 

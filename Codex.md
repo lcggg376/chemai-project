@@ -81,3 +81,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## Agent出题与题库七工具
 
 `chemai-backend/app/agent/tools/`提供独立教师注册表：search_exam_bank、generate_questions、save_to_bank、show_exam_workbench、list_banks、delete_bank、web_search；原学生导出保持兼容。包含严格参数/结果Schema、JWT工具运行及限次/去重、本人及有效分享题源的SQL→Chroma→联网检索、RAG草稿与公式规范化/审核、草稿版本、教师确认保存/审批删除及幂等回执。删除保留题目实体。新增兼容迁移0012仅供显式升级，正常业务库未自动升级。此次按用户七工具范围实施，完整教师聊天/UI、考试列表及文档/DOCX导入不在本次交付；不恢复独立知识条目。参数、API及真实供应商未验收边界见 `chemai-backend/docs/agent-question-bank-tools.md`，验收见 `openspec/changes/add-agent-question-bank-tools/verification.md`。
+
+## Agent诊断与学生管理七工具
+
+新增 diagnose_barrier、show_diagnosis、show_students、weekly_report、assign_adaptive_practice、generate_learning_plan、send_learning_plan，核心在 `chemai-backend/app/agent/tools/`。复用正式诊断、ZPD和计划来源服务，四类错因与旧三维画像分别保留；Teacher全部七项，Parent仅当前绑定孩子的诊断与短周报。完整班级练习有持久逐生预览、超过50人的租约恢复和教师审批后原子发布；教师计划独立草稿/版本/幂等发送，推送后学生确认才启用。学生计划与站内通知接通原真实任务、审核和正式进度，原个人计划保持兼容。新增迁移0013仅在隔离库验收，正常业务库未升级；本轮模型使用确定性替身，无真实外部模型验收。参数、部署与回滚见 `chemai-backend/docs/agent-diagnosis-student-tools.md`，逐场景证据见 `openspec/changes/add-agent-diagnosis-student-tools/verification.md`。

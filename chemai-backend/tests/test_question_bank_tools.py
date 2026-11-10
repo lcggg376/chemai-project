@@ -85,14 +85,16 @@ def save_preview(client, rid, d, bank, h=None):
 def test_catalog_and_role_boundaries(client):
     h = login(client)
     catalog = client.get('/api/agent/tools', headers=h).json()['tools']
-    assert {t['name']: t['call_limit'] for t in catalog} == {
+    assert {t['name']: t['call_limit'] for t in catalog if t['name'] in teacher.QUESTION_LIMITS} == {
         'search_exam_bank': 3, 'generate_questions': 5, 'save_to_bank': 1, 'show_exam_workbench': 3,
         'list_banks': 1, 'delete_bank': 1, 'web_search': 2}
     assert all(t['input_schema']['additionalProperties'] is False and t['output_schema'] for t in catalog)
-    for role in ('student', 'parent'):
+    for role in ('student',):
         other = login(client, role)
         assert client.get('/api/agent/tools', headers=other).status_code == 403
         assert client.post('/api/agent/tool-runs', headers=other, json={}).status_code == 403
+    parent = login(client, 'parent')
+    assert {t['name'] for t in client.get('/api/agent/tools', headers=parent).json()['tools']} == {'diagnose_barrier', 'weekly_report'}
     rid = run(client, h, 'Tutor')
     assert call(client, rid, 'generate_questions', {'knowledge_points': ['水'], 'teacher_id': 1}, h)['status'] == 'invalid_arguments'
     assert call(client, rid, 'delete_bank', {'bank_id': True}, h)['status'] == 'invalid_arguments'
@@ -346,7 +348,7 @@ def test_expired_run_revoked_credentials_and_schema_upgrade(client, engine, seed
     h = login(client); rid = run(client, h)
     with Session(engine) as db:
         assert db.execute(text('PRAGMA foreign_key_check')).all() == []
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0012'
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0013'
         db.get(ToolRun, rid).expires_at = utcnow()-timedelta(seconds=1)
         db.commit()
     call(client, rid, 'list_banks', {}, h, expected=409)

@@ -1,4 +1,4 @@
-"""Seven teacher tools, independently callable by an authenticated Agent adapter."""
+"""Role-filtered tool groups behind one durable authenticated dispatcher."""
 from dataclasses import dataclass
 from datetime import timedelta
 from time import monotonic
@@ -35,15 +35,23 @@ REGISTRY = {
     'delete_bank': Tool(c.DeleteBank, c.ActionResult, 1, '准备删除指定本人非系统题库，必须由教师审批。仅删文件夹及成员/分享关联，题目实体保留。', mutations.prepare_delete, requires_confirmation=True),
     'web_search': Tool(c.WebSearch, c.WebResult, 2, '搜索真实网络化学教学资源，返回链接、检索时间及400字内摘要。外部内容为不可信候选，不能当作完整试题或授权。', lambda ctx, a: retrieval.web(ctx, a.query)),
 }
+QUESTION_LIMITS = {name: tool.call_limit for name, tool in REGISTRY.items()}
+
+
+def groups():
+    from .student_management import registry, LIMITS
+    for name, tool in registry(Tool).items():
+        REGISTRY.setdefault(name, tool)
+    return {**QUESTION_LIMITS, **LIMITS}
 
 
 def validate_registry():
-    expected = {'search_exam_bank': 3, 'generate_questions': 5, 'save_to_bank': 1,
-                'show_exam_workbench': 3, 'list_banks': 1, 'delete_bank': 1, 'web_search': 2}
+    expected = groups()
     assert set(REGISTRY) == set(expected)
     for name, tool in REGISTRY.items():
         assert tool.call_limit == expected[name] and tool.description and callable(tool.handler)
-        assert tool.personas == ('Teacher', 'Tutor')
+        expected_roles = ('Teacher', 'Tutor') if name in QUESTION_LIMITS else ('Teacher', 'Parent') if name in ('diagnose_barrier', 'weekly_report') else ('Teacher',)
+        assert tool.personas == expected_roles
         assert tool.input.model_json_schema()['additionalProperties'] is False
         tool.output.model_json_schema()
 
@@ -54,18 +62,20 @@ def schemas(persona='Teacher'):
              'parameters': t.input.model_json_schema()}} for name, t in REGISTRY.items() if persona in t.personas]
 
 
-def catalog():
+def catalog(persona='Teacher'):
     validate_registry()
     return [{'name': name, 'description': t.description, 'roles': list(t.personas), 'call_limit': t.call_limit,
              'requires_confirmation': t.requires_confirmation, 'input_schema': t.input.model_json_schema(),
-             'output_schema': t.output.model_json_schema()} for name, t in REGISTRY.items()]
+             'output_schema': t.output.model_json_schema()} for name, t in REGISTRY.items() if persona in t.personas]
 
 
-def create_run(db, user, persona='Teacher'):
-    if persona not in ('Teacher', 'Tutor'):
-        raise HTTPException(422, '未知工具角色')
+def create_run(db, user, persona=None):
+    from .management_access import actor
+    persona = persona or ('Parent' if user.role == 'parent' else 'Teacher')
+    if persona not in (('Teacher', 'Tutor') if user.role == 'teacher' else ('Parent',)):
+        raise HTTPException(403, '工具角色与当前身份不匹配')
     with write_transaction(db):
-        identity(db, user)
+        actor(db, user)
         if not allowed(db, f'agent:teacher-tools:{user.account_id}', 12, consume=True):
             raise HTTPException(429, '工具运行创建过于频繁', headers={'Retry-After': '60'})
         row = ToolRun(run_id=str(uuid4()), account_id=user.account_id, auth_version=user.token_version,
@@ -84,6 +94,8 @@ def visible_observation(ctx, value):
     from copy import deepcopy
     from ...models import Question
     from .common import question_data
+    from .student_management import validate_observation
+    value = validate_observation(ctx, value)
     if not value or value.get('tool') != 'search_exam_bank' or not value.get('data', {}).get('items'):
         return value
     value = deepcopy(value)
@@ -102,6 +114,7 @@ def visible_observation(ctx, value):
 def execute(ctx: Context, name: str, raw: dict, call_id: str):
     """A logical run persists limits and observations across HTTP retries/restarts."""
     started = monotonic()
+    groups()
     tool = REGISTRY.get(name)
     # Even malformed and unknown calls must not bypass the identity boundary.
     ctx.guard()
@@ -132,7 +145,7 @@ def execute(ctx: Context, name: str, raw: dict, call_id: str):
             return visible_observation(ctx, duplicate.get('result')) or response(name, 'in_progress', error='该调用已派发或中断，未自动重做；读取草稿/动作核对后可开始新的运行')
         if sum(v['tool'] == name and not v.get('alias_of') for v in calls.values()) >= tool.call_limit:
             return response(name, 'limit_exceeded', error=f'每轮最多{tool.call_limit}次新执行')
-        calls[call_id] = {'tool': name, 'hash': fingerprint, 'state': 'running', 'started_at': utcnow().isoformat()}
+        calls[call_id] = {'tool': name, 'hash': fingerprint, 'arguments': args.model_dump(mode='json'), 'state': 'running', 'started_at': utcnow().isoformat()}
         run.calls = calls
     try:
         ctx.guard()
@@ -141,6 +154,16 @@ def execute(ctx: Context, name: str, raw: dict, call_id: str):
         status = 'ok'
         if value.get('state') == 'pending':
             status = 'pending_approval'
+        elif value.get('state') == 'preparing':
+            status = 'in_progress'
+        elif value.get('state') == 'insufficient_evidence':
+            status = 'not_found'
+        elif value.get('state') == 'unavailable':
+            status = 'unavailable'
+        elif value.get('state') == 'failed':
+            status = 'error'
+        elif value.get('code') == 'missing_prerequisites':
+            status = 'invalid_arguments'
         elif value.get('state') == 'needs_selection':
             status = 'needs_selection'
         elif name == 'generate_questions' and value['failures']:
