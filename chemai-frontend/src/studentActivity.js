@@ -1,5 +1,5 @@
 // Activity is an estimate of visible, recently interactive platform time only.
-export function startStudentActivity(api,doc=document,win=window,clock={now:()=>Date.now(),set:setInterval,clear:clearInterval}){
+export function startStudentActivity(api,doc=document,win=window,clock={now:()=>Date.now(),set:(fn,ms)=>setInterval(fn,ms),clear:id=>clearInterval(id)}){
  let stopped=false,lastInteraction=clock.now(),visible=false,pending=false,queued=null
  const active=()=>doc.visibilityState!=='hidden'&&(!doc.hasFocus||doc.hasFocus())&&clock.now()-lastInteraction<=60000
  async function send(event){if(stopped)return;if(pending){queued=event;return}pending=true;try{await api('/student/activity',{method:'POST',body:{event},keepalive:event==='pause'})}catch{}finally{pending=false;if(queued&&!stopped){const next=queued;queued=null;send(next)}}}
