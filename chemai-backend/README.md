@@ -2,6 +2,8 @@
 
 FastAPI 后端，使用 Python 3.12、SQLAlchemy 2.x、SQLite 与 Alembic。
 
+生产容器部署见[单镜像部署说明](../deploy/README.md)，包含环境变量模板、前后端镜像、数据卷、启动迁移和升级前备份步骤。
+
 教师出题工作台已实现，入口 `/workbench`。从根目录执行 `./start-workbench.ps1` 可构建并启动（默认 8001 端口）。完整启动、AI 服务配置、API 行为及审核边界见 `../chemai-frontend/README.md`。工作台 API 位于 `/api/workbench`，沿用本节描述的教师 JWT 和题库归属权限。
 
 在本目录下使用 PowerShell 执行：

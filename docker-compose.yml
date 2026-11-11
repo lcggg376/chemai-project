@@ -1,0 +1,25 @@
+services:
+  app:
+    image: chemai-project:0.2.0.0
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - .env.production
+    environment:
+      # --env-file feeds interpolation; env_file injects the remaining variables.
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Fill JWT_SECRET_KEY in .env.production and use --env-file .env.production}
+    ports:
+      - "${APP_BIND:-127.0.0.1}:${APP_PORT:-8000}:8000"
+    volumes:
+      - chemai-data:/app/chemai-backend/data
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 60s
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  chemai-data:
