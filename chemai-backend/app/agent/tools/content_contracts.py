@@ -270,6 +270,7 @@ class SummaryResult(QueryResult):
     basis_hash: str = ''
     truncated: bool = False
     canonical_text: str = ''
+    legacy_unreviewed: bool = False
 
 
 class MemoryResult(QueryResult):
@@ -312,3 +313,4 @@ class ReportResult(QueryResult):
     sent: Literal[False] = False
     ai_state: str = 'unavailable'
     component: Literal['parent_report_preview', 'weekly_digest'] = 'weekly_digest'
+    legacy_unreviewed: bool = False

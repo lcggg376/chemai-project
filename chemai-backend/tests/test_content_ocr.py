@@ -19,6 +19,8 @@ def prepare_save(client, h, batch):
     result=call(client,run(client,h),'save_grading_results',{'batch_id':batch['batch_id'],'expected_revision':batch['revision'],
         'sheets':[{'sheet_id':s['sheet_id'],'revision':s['revision']} for s in batch['sheets']]},h)
     assert result['status']=='pending_approval',result
+    assert result['guard']['code']=='requires_approval_blocked'
+    assert result['guard']['action_id']==result['data']['action']['action_id']
     return result['data']['action']['action_id']
 
 
@@ -45,7 +47,9 @@ def test_ocr_read_scan_formula_scope_and_no_fake_success(client,engine,seeded):
     assert status['data']['batch_id']==bid and 'counts' in status['data']
     start=call(client,rid,'scan_answer_sheet',{'batch_id':bid,'operation':'start','expected_revision':current['revision']},h,key='start')
     assert start['status']=='in_progress',start
-    assert call(client,rid,'scan_answer_sheet',{'batch_id':bid,'operation':'start','expected_revision':current['revision']},h,key='start')==start
+    repeated = call(client,rid,'scan_answer_sheet',{'batch_id':bid,'operation':'start','expected_revision':current['revision']},h,key='start')
+    assert repeated['data'] == start['data'] and repeated['status'] == start['status']
+    assert repeated['guard']['code'] == 'dedup_skipped' and not repeated['guard']['executed']
     drain(engine)
     fresh=call(client,run(client,h),'scan_answer_sheet',{'batch_id':bid},h)
     assert fresh['data']['counts'].get('failed') and fresh['data']['counts']['saved']==0

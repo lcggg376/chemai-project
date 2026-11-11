@@ -44,6 +44,20 @@ def source_view(value, target_id=None):
         'target_student_id': target_id}.items() if val is not None}
 
 
+def first_question(ctx, title=None):
+    """Choose a teaching voice without changing the four-step state machine."""
+    from .. import persona as personas
+    selected = getattr(ctx, 'selected', None)
+    if selected is None:
+        selected = personas.snapshot('Student', personas.student_stage(ctx.db, ctx.user))
+    stage = selected.style.name if selected.style else ''
+    if title:
+        return {'高中': f'针对“{title}”，你认为需要先明确什么条件或原理？'}.get(
+                    stage, f'先看“{title}”：你能说说这一步应该关注什么吗？')
+    return {'高中': '你认为这道题涉及什么原理，需要先明确哪些条件？'}.get(
+                stage, '你觉得这道题主要考查什么知识点？先说说你的思路。')
+
+
 def chemistry_tutor(ctx, args):
     mode = persona(ctx)
     target = getattr(args, 'target_student_id', None)
@@ -53,11 +67,13 @@ def chemistry_tutor(ctx, args):
     if not (args.query or args.problem or source.get('question')):
         return rendered('请先告诉我你想讨论的化学问题。', state='insufficient_evidence')
     if mode == 'Student' and source.get('question') and not source['answer_open'] and not args.student_input:
-        return rendered('你觉得这道题主要考查什么知识点？先说说你的思路。', mode=mode,
-                        next_question='这道题主要考查什么知识点？', waiting_for_student=True, source=source_view(source))
+        question = first_question(ctx)
+        return rendered(question, mode=mode, next_question=question,
+                        waiting_for_student=True, source=source_view(source))
     instruction = ('Teacher模式，800字符以内教研分析：考点、教学策略和学生误区。' if mode == 'Teacher' else
                    '500字符以内启发式辅导，先回应已有思路，只给一个下一问题并等待学生自答，不代劳计算或给当前作业最终答案。')
-    result = generate(ctx, c.TutorReply, instruction, {'mode': mode, 'material': source, **args.model_dump(mode='json')})
+    result = generate(ctx, c.TutorReply, instruction, {'mode': mode, 'material': source, **args.model_dump(mode='json')},
+        canonical_builder=lambda r: normalize(r['text']+('\n'+r['next_question'] if r['next_question'] else '')))
     material(ctx, args)
     if target:
         teacher_student(ctx.db, ctx.user, target)
@@ -70,7 +86,8 @@ def chemistry_tutor(ctx, args):
 def explain_concept(ctx, args):
     source = material(ctx, args)
     result = generate(ctx, c.ConceptReply, '用通俗中文解释概念，最多两个类比/例子，一个理解检查问题。不解答当前作业，不编造教材来源。',
-                      {'material': source, **args.model_dump(mode='json')})
+                      {'material': source, **args.model_dump(mode='json')},
+                      canonical_builder=lambda r: normalize(r['explanation']+'\n'+'\n'.join(r['examples'])+'\n'+r['check_question']))
     material(ctx, args)
     return rendered(result['explanation']+'\n'+'\n'.join(result['examples'])+'\n'+result['check_question'], **result, source=source_view(source))
 
@@ -78,17 +95,24 @@ def explain_concept(ctx, args):
 def simulate_experiment(ctx, args):
     if not args.experiment_name:
         return rendered('请提供实验名称及必要条件。', state='insufficient_evidence')
+    def experiment_text(result):
+        if result['clarification']:
+            return normalize(result['clarification'])
+        lines = ['教学模拟（非实际操作或测量）', '目的：'+result['purpose'], '仪器：'+'、'.join(result['apparatus']),
+                 '步骤：'+'；'.join(result['steps']), '现象：'+'；'.join(result['observations']), '方程式：'+'；'.join(result['equations']),
+                 '原理：'+result['principle'], '安全：'+result['safety']+' 请勿在家复现危险实验。', '考点：'+'、'.join(result['key_points'])]
+        return normalize('\n'.join(lines))
+    source = material(ctx, args)
     result = generate(ctx, c.ExperimentReply,
-        '只作课堂文字模拟。给目的/仪器/步骤/现象/方程式/原理/安全/考点。条件不明时只在clarification提出一个澄清问题，其余字段留空，不预设反应。不声称测量或实际执行；危险实验必须提示不在家复现。所有字符串合计不超过2000字符。', args.model_dump())
+        '只作课堂文字模拟。给目的/仪器/步骤/现象/方程式/原理/安全/考点。条件不明时只在clarification提出一个澄清问题，其余字段留空，不预设反应。不声称测量或实际执行；危险实验必须提示不在家复现。所有字符串合计不超过2000字符。',
+        {**args.model_dump(), 'material': source}, canonical_builder=experiment_text)
+    material(ctx, args)
     if result['clarification']:
         return rendered(result['clarification'], **result, state='insufficient_evidence', waiting_for_student=True)
     import json
     if len(json.dumps(result, ensure_ascii=False)) > 2500:
         raise ValueError('实验说明超出长度')
-    lines = ['教学模拟（非实际操作或测量）', '目的：'+result['purpose'], '仪器：'+'、'.join(result['apparatus']),
-             '步骤：'+'；'.join(result['steps']), '现象：'+'；'.join(result['observations']), '方程式：'+'；'.join(result['equations']),
-             '原理：'+result['principle'], '安全：'+result['safety']+' 请勿在家复现危险实验。', '考点：'+'、'.join(result['key_points'])]
-    return rendered('\n'.join(lines), **result, teaching_simulation=True)
+    return rendered(experiment_text(result), **result, teaching_simulation=True)
 
 
 def balance_equation(ctx, args):
@@ -100,8 +124,12 @@ def draw_molecule(ctx, args):
     if args.formula == 'C2H6O' and not args.name and not args.structure:
         return rendered('请确认是乙醇、二甲醚，还是其他指定结构；仅分子式不能确定连接方式。',
                         state='needs_selection', formula=args.formula, ambiguities=['乙醇', '二甲醚'])
+    source = material(ctx, args)
     result = generate(ctx, c.MoleculeReply,
-        '只给文字结构，不生成图片/文件/3D。核对名称与分子式，存在异构或冲突放入ambiguities并请求确认，不任意选结构；原子连接说明未经专业结构工具验证。', args.model_dump())
+        '只给文字结构，不生成图片/文件/3D。核对名称与分子式，存在异构或冲突放入ambiguities并请求确认，不任意选结构；原子连接说明未经专业结构工具验证。',
+        {**args.model_dump(), 'material': source},
+        canonical_builder=lambda r: normalize(r['description']+'\n模型生成的文字描述，连接结构待核对。'))
+    material(ctx, args)
     if args.formula and result['formula'] != args.formula or args.name and result['name'] != args.name:
         raise ValueError('分子名称/式不一致')
     return rendered(result['description']+'\n模型生成的文字描述，连接结构待核对。', **result,
@@ -143,13 +171,15 @@ def step_by_step_solve(ctx, args):
             return row.data['result']
         response = generate(ctx, c.StepReply,
             '检查学生在当前步骤的真实输入，仅反馈不代算；回答足以继续时advance=true，否则false。next_question只能是一个启发问题，不能给最终答案。',
-            {'material': value, 'step': step, 'title': STEPS[subject][step-1], 'student_input': args.student_input})
+            {'material': value, 'step': step, 'title': STEPS[subject][step-1], 'student_input': args.student_input},
+            canonical_builder=lambda r: normalize((r['feedback']+'\n' if r['feedback'] else '')+
+                ('这一轮辅导已完成自检。' if step == 4 and r['advance'] else r['next_question'] or '这一轮辅导已完成自检。')))
         feedback = response['feedback']
         completed = step == 4 and response['advance']
         step = min(4, step+1) if response['advance'] else step
         question = '' if completed else response['next_question']
     else:
-        question = f'先看“{STEPS[subject][0]}”：你能说说这一步应该关注什么吗？'
+        question = first_question(ctx, STEPS[subject][0])
     ident = row.tutoring_id if row else str(uuid4())
     result = c.StepResult.model_validate(rendered((feedback+'\n' if feedback else '')+(question or '这一轮辅导已完成自检。'),
         tutoring_id=ident, revision=revision+1, subject=subject, step=step, title=STEPS[subject][step-1],

@@ -5,7 +5,7 @@ import json
 import uuid
 from typing import Annotated
 from PIL import Image
-from fastapi import APIRouter, UploadFile, File, HTTPException
+from fastapi import APIRouter, UploadFile, File, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import StreamingResponse, FileResponse
 from sqlalchemy import select, func
@@ -72,14 +72,53 @@ def conversation_guard(db, user, ident):
     return obj
 
 
-def visible_tool(db, user, name, result):
+def visible_tool(db, user, name, result, *, legacy=False):
     if not result:
         return {}
     from .agent.tools.content_registry import visible
     from .agent.tools.content_access import StudentContext
     value = visible(StudentContext(db, user, None), name, result.get('result'))
+    if legacy and name in ('chemistry_tutor', 'explain_concept', 'simulate_experiment', 'draw_molecule',
+                            'step_by_step_solve', 'check_answer', 'summarize_session', 'weekly_digest', 'web_search'):
+        from .agent.guard import obviously_unsafe
+        if obviously_unsafe({'guidance': result.get('guidance'), 'result': value}):
+            value = None
+    if value is not None:
+        from .agent.tools.student import observation_current
+        try:
+            if not observation_current(db, user, name, value):
+                value = None
+        except HTTPException:
+            value = None
     return result if value is not None else {'status': 'forbidden', 'title': result.get('title', name),
         'guidance': '原结果的依据或授权已变化，请重新查询', 'result': {}}
+
+
+def visible_run_source(db, user, run):
+    """Recheck the actual sources before replaying generated assistant text."""
+    from .agent.context import resolve
+    from .student_models import StudentToolInvocation
+    try:
+        reference = (run.payload or {}).get('learning_context')
+        if reference:
+            resolve(db, user, reference)
+        legacy = run.state not in ('pending', 'running') and not (run.result or {}).get('policy_version')
+        for call in db.scalars(select(StudentToolInvocation).where(StudentToolInvocation.run_id == run.run_id)):
+            if call.result and call.result.get('result'):
+                if visible_tool(db, user, call.name, call.result, legacy=legacy).get('status') == 'forbidden':
+                    return False
+        return True
+    except HTTPException:
+        return False
+
+
+def legacy_unsafe_text(db, run):
+    from .agent.guard import obviously_unsafe
+    if (run.result or {}).get('policy_version'):
+        return False
+    text = db.scalar(select(StudentMessage.text).where(StudentMessage.run_id == run.run_id,
+                                                        StudentMessage.role == 'assistant')) or ''
+    return obviously_unsafe(text)
 
 
 @router.get('/conversations/{conversation_id}')
@@ -95,11 +134,19 @@ def conversation(conversation_id: PositiveID, db: DB, user: User):
         StudentRun.conversation_id == conversation_id, StudentChatEvent.kind.in_(['navigate', 'tool_result']))
         .order_by(StudentChatEvent.event_id)).all()
     run_states = {r.run_id: r.state for r in runs}
+    visible_sources = {r.run_id: visible_run_source(db, user, r) for r in runs}
+    legacy_runs = {r.run_id: r.state not in ('pending', 'running') and not (r.result or {}).get('policy_version') for r in runs}
+    unsafe_legacy = {r.run_id: legacy_unsafe_text(db, r) for r in runs if legacy_runs[r.run_id]}
     return {'conversation_id': conversation_id, 'title': obj.title, 'event_cursors': cursors,
         'display_events': [{'kind': e.kind, 'run_id': e.run_id, **e.data} for e in displays if not e.data.get('tool_call_id')],
         'tool_invocations': [{'run_id': c.run_id, 'tool_call_id': c.tool_call_id, 'name': c.name,
-            'step': c.step, 'state': ('interrupted' if c.state == 'started' and run_states[c.run_id] not in ('pending', 'running') else c.state), **visible_tool(db, user, c.name, c.result)} for c in calls],
-        'messages': [{'message_id': m.message_id, 'role': m.role, 'text': m.text, 'run_id': m.run_id} for m in messages],
+            'step': c.step, 'state': ('interrupted' if c.state == 'started' and run_states[c.run_id] not in ('pending', 'running') else c.state), **visible_tool(db, user, c.name, c.result, legacy=legacy_runs.get(c.run_id, False))} for c in calls],
+        'messages': [{'message_id': m.message_id, 'role': m.role,
+                      'text': ('旧回复包含需重新核查的内容。' if m.role == 'assistant' and unsafe_legacy.get(m.run_id)
+                               else m.text if m.role != 'assistant' or visible_sources.get(m.run_id)
+                               else '原结果的依据或授权已变化，请重新查询。'),
+                      'legacy_unreviewed': bool(m.role == 'assistant' and legacy_runs.get(m.run_id)),
+                      'run_id': m.run_id} for m in messages],
         'runs': [run_info(r) for r in runs]}
 
 
@@ -158,11 +205,21 @@ def cancel(run_id: PositiveID, db: DB, user: User):
     return run_info(run)
 
 
-@router.get('/chat-runs/{run_id}/events')
-def events(run_id: PositiveID, db: DB, user: User, after: int = 0):
-    run = own(db, StudentRun, run_id, user)
-    if after < 0:
+def event_cursor(request, after):
+    raw = request.headers.get('last-event-id')
+    if after < 0 or after > 2**31-1:
         raise HTTPException(422, '事件序号无效')
+    if raw is not None:
+        if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or int(raw) > 2**31-1:
+            raise HTTPException(422, '事件序号无效')
+        after = max(after, int(raw))
+    return after
+
+
+@router.get('/chat-runs/{run_id}/events')
+def events(run_id: PositiveID, request: Request, db: DB, user: User, after: int = 0):
+    run = own(db, StudentRun, run_id, user)
+    after = event_cursor(request, after)
     if run.conversation_id:
         conversation_guard(db, user, run.conversation_id)
     factory = db.bind
@@ -177,12 +234,17 @@ def events(run_id: PositiveID, db: DB, user: User, after: int = 0):
                     obj = own(read, StudentRun, run_id, user)
                     if obj.conversation_id:
                         conversation_guard(read, user, obj.conversation_id)
+                    if not visible_run_source(read, user, obj):
+                        raise HTTPException(404, '原结果的依据或授权已变化')
+                    if legacy_unsafe_text(read, obj):
+                        raise HTTPException(409, '旧回复包含需重新核查的内容')
                 except HTTPException:
                     yield 'event: error\ndata: '+json.dumps({'message': '访问资格已失效', 'status': 401}, ensure_ascii=False)+'\n\n'
                     return
                 rows = read.scalars(select(StudentChatEvent).where(StudentChatEvent.run_id == run_id, StudentChatEvent.sequence > cursor).order_by(StudentChatEvent.sequence).limit(100)).all()
                 terminal = obj.state not in ('pending', 'running')
-                payloads = [(r.sequence, r.kind, {**r.data, **visible_tool(read, user, r.data.get('name'), r.data)} if r.kind == 'tool_result' else r.data) for r in rows]
+                legacy = obj.state not in ('pending', 'running') and not (obj.result or {}).get('policy_version')
+                payloads = [(r.sequence, r.kind, {**r.data, **visible_tool(read, user, r.data.get('name'), r.data, legacy=legacy)} if r.kind == 'tool_result' else r.data) for r in rows]
             for sequence, kind, data in payloads:
                 cursor = sequence
                 yield f'id: {sequence}\nevent: {kind}\ndata: '+json.dumps({'run_id': run_id, 'event_id': sequence, **data}, ensure_ascii=False)+'\n\n'

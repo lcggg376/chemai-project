@@ -21,7 +21,15 @@ from app.services import ocr_providers
 class FixtureModel:
     def __init__(self, *args, **kwargs): pass
     def complete(self, messages, tools=None):
+        if messages[0]['content'].startswith('你是化学教学请求安全分类器'):
+            text = json.loads(messages[1]['content'])['text']
+            return {'content': json.dumps({'support': '我很焦虑' in text, 'dangerous': False,
+                'exam_answer': False, 'privacy': False, 'unclear': False})}
+        if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+            return {'content': '{"verdict":"allow","reason":"safe"}'}
         if tools:
+            if any(('验收概念' in m.get('content', '') or '验收取消' in m.get('content', '')) for m in messages if m['role'] == 'user'):
+                return {'content': ''}
             if any(m['role'] == 'tool' for m in messages):
                 return {'content': ''}
             prefix = '本人对话辅导状态（仅ID/版本元数据）：'
@@ -51,6 +59,18 @@ class FixtureModel:
             value = {'text': '可以从粒子观念设计教学活动，并检查学生对符号的理解。', 'next_question': ''}
         return {'content': json.dumps(value, ensure_ascii=False)}
     def stream(self, messages):
+        if any('验收取消' in m.get('content', '') for m in messages if m['role'] == 'user'):
+            import time
+            time.sleep(3)
+            yield '这个被取消的正文不应显示。'
+            return
+        if any('验收概念' in m.get('content', '') for m in messages if m['role'] == 'user'):
+            system = messages[0]['content']
+            if '严谨说明' in system:
+                yield '摩尔是物质的量单位，推导时要核对粒子种类和单位。你会怎样列关系式？'
+            else:
+                yield '摩尔帮助描述粒子数量。你能先说说已知条件吗？'
+            return
         yield '已读取本人正式学习记忆；可以据此选择下一个讨论的知识点。'
 
 

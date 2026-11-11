@@ -38,3 +38,4 @@ class ToolResult(Strict):
     title: str = Field(max_length=100)
     guidance: str = Field(default='', max_length=3000)
     result: dict = Field(default_factory=dict)
+    guard: dict | None = None

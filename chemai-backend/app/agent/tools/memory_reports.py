@@ -172,7 +172,8 @@ def summarize_session(ctx, args):
     previous = ctx.db.scalar(select(SessionSummary).where(SessionSummary.account_id == ctx.user.account_id, SessionSummary.kind == 'summary', SessionSummary.basis_hash == basis))
     if previous:
         return read_summary(ctx, previous.content_id)
-    result = generate(ctx, c.SummaryReply, '总结实际讨论，不诊断学生，不推测掌握度。正文最多200字符，topics/unresolved每条最多60字符。', {'messages': messages})
+    result = generate(ctx, c.SummaryReply, '总结实际讨论，不诊断学生，不推测掌握度。正文最多200字符，topics/unresolved每条最多60字符。', {'messages': messages},
+                      canonical_builder=lambda r: r['summary'])
     if any(len(x) > 60 for x in result['topics']+result['unresolved']):
         raise ValueError('摘要条目过长')
     ident = str(uuid4())
@@ -182,9 +183,9 @@ def summarize_session(ctx, args):
         ctx.guard(); summary_source(ctx, args.source_kind, args.source_id, source)
         previous = ctx.db.scalar(select(SessionSummary).where(SessionSummary.account_id == ctx.user.account_id, SessionSummary.kind == 'summary', SessionSummary.basis_hash == basis))
         if previous:
-            return previous.data
+            return read_summary(ctx, previous.content_id)
         ctx.db.add(SessionSummary(content_id=ident, account_id=ctx.user.account_id, student_id=ctx.user.profile_id if ctx.user.role == 'student' else None,
-            kind='summary', basis_hash=basis, source=source, data=data))
+            kind='summary', basis_hash=basis, source={**source, '_guard_policy_version': '1'}, data=data))
     return data
 
 
@@ -194,7 +195,12 @@ def read_summary(ctx, ident):
     if not row or row.account_id != ctx.user.account_id:
         raise HTTPException(404, '摘要不存在')
     summary_source(ctx, row.source['kind'], row.source['id'], row.source)
-    return row.data
+    legacy = not row.source.get('_guard_policy_version')
+    if legacy:
+        from ..guard import obviously_unsafe
+        if obviously_unsafe({key: row.data.get(key) for key in ('summary', 'topics', 'unresolved', 'canonical_text')}):
+            raise HTTPException(409, '旧摘要包含需重新核查的内容')
+    return {**row.data, 'legacy_unreviewed': legacy}
 
 
 def weekly_facts(ctx, student, week):
@@ -244,7 +250,7 @@ def preview(ctx, args, kind='digest'):
     basis = digest(source)
     old = ctx.db.scalar(select(ContentPreview).where(ContentPreview.account_id == ctx.user.account_id, ContentPreview.kind == kind, ContentPreview.basis_hash == basis))
     if old:
-        return old.data
+        return read_preview(ctx, old.content_id)
     common = {'student': student_view(student), 'period': period, 'facts': facts, 'scope': source['scope'], 'basis_hash': basis,
               'component': 'parent_report_preview' if kind == 'parent_report' else 'weekly_digest'}
     if not facts['sample_count']:
@@ -269,11 +275,11 @@ def preview(ctx, args, kind='digest'):
             raise HTTPException(409, '正式依据已变化，请重新生成')
         old = ctx.db.scalar(select(ContentPreview).where(ContentPreview.account_id == ctx.user.account_id, ContentPreview.kind == kind, ContentPreview.basis_hash == basis))
         if old:
-            return old.data
+            return read_preview(ctx, old.content_id)
         ident = str(uuid4())
         data = c.ReportResult.model_validate({**common, **result, 'preview_id': ident, 'revision': 1, 'ai_state': 'ok'}).model_dump(mode='json')
         ctx.db.add(ContentPreview(content_id=ident, account_id=ctx.user.account_id, student_id=student.student_id,
-            kind=kind, basis_hash=basis, source=source, data=data))
+            kind=kind, basis_hash=basis, source={**source, '_guard_policy_version': '1'}, data=data))
     return data
 
 
@@ -286,4 +292,9 @@ def read_preview(ctx, ident):
     value, error = report_data(ctx, args, row.kind)
     if error or digest(value[3]) != row.basis_hash:
         raise HTTPException(409, '正式依据已变化')
-    return row.data
+    legacy = not row.source.get('_guard_policy_version')
+    if legacy:
+        from ..guard import obviously_unsafe
+        if obviously_unsafe({key: row.data.get(key) for key in ('summary', 'detail', 'suggestions')}):
+            raise HTTPException(409, '旧报告包含需重新核查的内容')
+    return {**row.data, 'legacy_unreviewed': legacy}

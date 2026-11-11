@@ -89,3 +89,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## Agent辅导、OCR、记忆与报告
 
 `chemai-backend/app/agent/tools/`新增/升级六项内容辅导、三项OCR、save_grading_results、会话总结、家长报告预览、周摘要和两个文档记忆读取工具，共15项合同。学生分步状态绑定真实回合/题目版本，canonical正文经原持久SSE输出一次；配平采用独立精确计算并保留审核覆盖限制，分子结构仅文字。OCR复用原管线、逐题核对及教师确认，增加动作租约/范围指纹和逐份提交后的恢复。按用户确认不实现update_student_profile或新辅导画像，正式档案/最近诊断/活动计划每次授权读取，AsyncSqliteStore仅best-effort缓存真实安全投影；摘要不写画像，报告预览不发布或发通知。追加迁移0014，仅隔离库验证，正常业务库未升级；真实外部模型/OCR未验收。说明见 `chemai-backend/docs/agent-content-tools.md`，15工具及两条完整浏览器链路证据见 `openspec/changes/add-agent-tutoring-ocr-memory-tools/verification.md`。
+
+## Agent Persona 与安全护栏
+
+`chemai-backend/app/agent/personas/` 定义 Student、Teacher、Tutor、Parent 人设，学生仅有高中专用风格；非高中或年级不明使用通用风格。`app/agent/guard.py` 提供请求级工具护栏、危险化学建议及考试代答和隐私保护；新生成内容完整审核后才通过 SSE 分段发布，旧历史仅进行有限本地风险过滤。权限、题源变化和教师确认继续使用既有业务边界。变更不新增数据库迁移，未连接正常业务库或真实模型；有限规则和模型审核不能保证任意自然语言绝对安全。配置、预算、历史及回滚说明见 `chemai-backend/docs/agent-personas-guards.md`，验收范围见 `openspec/changes/add-agent-personas-and-safety-guards/verification.md`。

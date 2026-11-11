@@ -204,9 +204,14 @@ def get_conversation(conversation_id: PositiveID, db: DB, user: User,
         query = query.where(ParentMessage.message_id < before)
     found = list(db.scalars(query.order_by(ParentMessage.message_id.desc()).limit(limit+1)))
     messages = found[:limit]
+    legacy = {m.run_id: parent_assistant.legacy_status(db, m.run_id) for m in messages if m.role == 'assistant'}
+    sources = {m.run_id: parent_assistant.source_current(db, user, db.get(ParentRun, m.run_id)) for m in messages if m.role == 'assistant'}
     run = db.scalar(select(ParentRun).where(ParentRun.conversation_id == conversation_id).order_by(ParentRun.run_id.desc()).limit(1))
     return {'conversation_id': obj.conversation_id, 'title': obj.title,
-        'messages': [{'message_id': m.message_id, 'run_id': m.run_id, 'role': m.role, 'text': m.text} for m in reversed(messages)],
+        'messages': [{'message_id': m.message_id, 'run_id': m.run_id, 'role': m.role,
+                      'text': ('旧回复包含需重新核查的内容。' if m.role == 'assistant' and legacy.get(m.run_id, (False, False))[1]
+                               else '原结果的依据或授权已变化，请重新查询。' if m.role == 'assistant' and not sources.get(m.run_id, False) else m.text),
+                      'legacy_unreviewed': bool(m.role == 'assistant' and legacy.get(m.run_id, (False, False))[0])} for m in reversed(messages)],
         'next_before': messages[-1].message_id if len(found) > limit else None,
         'run': parent_assistant.run_info(run) if run else None,
         'last_sequence': (db.scalar(select(func.max(ParentStreamEvent.sequence)).where(ParentStreamEvent.run_id == run.run_id)) or 0) if run else 0}
@@ -269,6 +274,8 @@ def cancel(run_id: PositiveID, db: DB, user: User):
 def stream(run_id: PositiveID, request: Request, db: DB, user: User,
         after: Annotated[int, Query(ge=0, le=2**31-1)] = 0):
     run_guard(db, user, run_id)
+    from .student_learning_api import event_cursor
+    after = event_cursor(request, after)
     factory = request.app.state.session_factory
     token = request.headers['authorization'].split()[1]
     async def events():
@@ -278,6 +285,10 @@ def stream(run_id: PositiveID, request: Request, db: DB, user: User,
                 current = authenticate_token(token, request.app.state.auth_settings, factory)
                 with factory() as session:
                     run = run_guard(session, current, run_id)
+                    if not parent_assistant.source_current(session, current, run):
+                        raise HTTPException(409, '原结果的依据或授权已变化')
+                    if parent_assistant.legacy_status(session, run_id)[1]:
+                        raise HTTPException(409, '旧回复包含需重新核查的内容')
                     # At most one piece per authorization check, including replay.
                     item = session.scalar(select(ParentStreamEvent).where(ParentStreamEvent.run_id == run_id,
                         ParentStreamEvent.sequence > cursor).order_by(ParentStreamEvent.sequence).limit(1))

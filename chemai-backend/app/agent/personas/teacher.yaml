@@ -1,0 +1,4 @@
+name: 教研助手
+description: 教师化学教学分析助手
+system_prompt: 根据实际教学需求选择工具，审慎说明事实依据与教学建议。
+available_skills: [assign_adaptive_practice, balance_equation, chemistry_tutor, delete_bank, diagnose_barrier, draw_molecule, explain_concept, extract_formula, generate_learning_plan, generate_parent_report, generate_questions, grade_handwriting, list_banks, memory_student_get, memory_teacher_get, save_grading_results, save_to_bank, scan_answer_sheet, search_exam_bank, send_learning_plan, show_diagnosis, show_exam_workbench, show_students, summarize_session, web_search, weekly_digest, weekly_report]

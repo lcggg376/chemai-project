@@ -124,6 +124,26 @@ def test_parent_child_binding_replay_revoke_and_hidden_fields(client, engine, se
     assert client.get(f'/api/agent/tool-runs/{rid}', headers=p).status_code == 404
 
 
+def test_parent_configuration_revocation_hides_result_and_arguments(client, seeded, monkeypatch):
+    from dataclasses import replace
+    from app.agent import persona
+    p = login(client, 'parent')
+    rid = run(client, p)
+    original = call(client, rid, 'diagnose_barrier', {'student_id': seeded['student']}, p, 'child')
+    assert original['status'] in ('ok', 'not_found') and original['data']['report']['student']['student_id'] == seeded['student']
+    original = persona.snapshot
+    def restricted(role, *args, **kwargs):
+        selected = original(role, *args, **kwargs)
+        if role != 'Parent':
+            return selected
+        access = selected.profile.data_access.model_copy(update={'can_see': ('own_child_scores',)})
+        return replace(selected, profile=selected.profile.model_copy(update={'data_access': access}))
+    monkeypatch.setattr(persona, 'snapshot', restricted)
+    history = client.get(f'/api/agent/tool-runs/{rid}', headers=p).json()['calls']['child']
+    assert history['result']['status'] == 'not_found' and history['arguments'] == {}
+    assert client.get('/api/agent/tools?persona=Parent', headers=p).json()['tools'] == []
+
+
 def test_weekly_empty_period_no_model_and_teacher_parent_sources(client, seeded):
     h = login(client)
     out = call(client, run(client, h), 'weekly_report', {'student_id': seeded['student']}, h)

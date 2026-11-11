@@ -69,6 +69,12 @@ def append(factory, ident, token, kind, data, stopped=lambda: False):
         run = db.get(StudentRun, ident)
         if stopped() or not live(db, run, token):
             raise InterruptedError()
+        if kind == 'text_delta':
+            from ..agent.context import principal
+            from ..student_learning_api import visible_run_source
+            user = principal(db, run.account_id)
+            if not visible_run_source(db, user, run):
+                raise InterruptedError()
         run.lease_until = utcnow()+timedelta(seconds=120)
         event(db, run, kind, data)
         if kind == 'text_delta':

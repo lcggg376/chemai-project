@@ -9,7 +9,7 @@ from sqlalchemy import select, func, text
 from sqlalchemy.orm import Session
 from app.auth import load_principal
 from app.database import utcnow, make_session_factory
-from app.models import Student, StudentAnswer, Diagnosis, ExamRecord, TeacherClassSubject
+from app.models import Account, Student, StudentAnswer, Diagnosis, ExamRecord, TeacherClassSubject
 from app.student_models import StudentRun, StudentMessage, StudentConversation, StudentPlan
 from app.ocr_models import OCRAction, OCRPublication, OCRPage, OCRJob
 from app.parent_models import NotificationEvent, WeeklyReport
@@ -26,6 +26,8 @@ from test_question_bank_tools import run, call, model_http
 
 @pytest.fixture(autouse=True)
 def isolate(monkeypatch, tmp_path):
+    from app.agent.guard import InputVerdict
+    monkeypatch.setattr(runtime, 'classify_input', lambda *args: InputVerdict(support=False, dangerous=False, exam_answer=False, privacy=False, unclear=False))
     monkeypatch.setenv('AGENT_STORAGE_DIR', str(tmp_path/'agent'))
     monkeypatch.setenv('OCR_STORAGE_DIR', str(tmp_path/'ocr'))
     for name in ('LLM_API_KEY', 'LLM_MODEL', 'LLM_BASE_URL', 'AGENT_PROVIDERS_JSON', 'BAIDU_OCR_API_KEY', 'BAIDU_OCR_SECRET_KEY'):
@@ -79,6 +81,21 @@ def test_teacher_content_generation_and_models_are_honest(client, monkeypatch):
     assert call(client,run(client,h),'explain_concept',{'concept':'电离'},h)['status'] != 'ok'
 
 
+def test_teacher_and_tutor_use_distinct_authorized_personas(client, monkeypatch):
+    from app.agent import persona
+    h = login(client)
+    requests = model_http(monkeypatch, [
+        {'text': '先分析考点和误区。', 'next_question': ''},
+        {'text': '先说出你的想法。', 'next_question': '题目给出什么条件？'},
+    ])
+    teacher_run = run(client, h, persona='Teacher')
+    tutor_run = run(client, h, persona='Tutor')
+    assert call(client, teacher_run, 'chemistry_tutor', {'query': '水'}, h)['data']['mode'] == 'Teacher'
+    assert call(client, tutor_run, 'chemistry_tutor', {'query': '水'}, h)['data']['mode'] == 'Tutor'
+    assert persona.snapshot('Teacher').profile.system_prompt in requests[0]['messages'][0]['content']
+    assert persona.snapshot('Tutor').profile.system_prompt in requests[1]['messages'][0]['content']
+
+
 def student_turn(db, seeded, cid=None, text_value='题目：水的化学式', state='running'):
     aid=seeded['accounts']['student']
     if cid is None:
@@ -93,8 +110,56 @@ def student_turn(db, seeded, cid=None, text_value='题目：水的化学式', st
 class JSONModel:
     def __init__(self, value): self.value=value;self.calls=0
     def complete(self,*args):
+        if args[0][0]['content'].startswith('你是化学教学内容安全审核器'):
+            return {'content': '{"verdict":"allow","reason":"safe"}'}
         self.calls+=1
         return {'content':json.dumps(self.value,ensure_ascii=False)}
+
+
+@pytest.mark.parametrize('stage', ['senior'])
+def test_all_tutoring_generators_share_student_persona(engine, seeded, stage):
+    from app.agent import persona
+    from app.agent.contracts import AnswerCheck
+    prompts = []
+    class Model:
+        def complete(self, messages):
+            prompt = messages[0]['content']
+            if prompt.startswith('你是化学教学内容安全审核器'):
+                return {'content': '{"verdict":"allow","reason":"safe"}'}
+            prompts.append(prompt)
+            if 'TutorReply' in prompt:
+                data = {'text': '我们先观察条件。', 'next_question': '题目给出了什么？'}
+            elif 'ConceptReply' in prompt:
+                data = {'explanation': '水由水分子组成。', 'examples': [], 'check_question': '包含哪些元素？'}
+            elif 'ExperimentReply' in prompt:
+                data = {'clarification': '能补充实验条件吗？'}
+            elif 'MoleculeReply' in prompt:
+                data = {'name': '水', 'formula': 'H2O', 'description': '氧原子与两个氢原子相连。', 'ambiguities': []}
+            elif 'StepReply' in prompt:
+                data = {'feedback': '你找到了条件。', 'next_question': '下一步检查什么？', 'advance': True}
+            else:
+                data = {'feedback': '先看条件。', 'error_location': '', 'next_hint': '已知量是什么？'}
+            return {'content': json.dumps(data, ensure_ascii=False)}
+    with Session(engine) as db:
+        user = load_principal(db, seeded['accounts']['student'])
+        selected = persona.snapshot('Student', stage)
+        model = Model()
+        ctx = StudentContext(db, user, model, selected=selected)
+        assert tutoring.chemistry_tutor(ctx, c.TutorInput(query='如何理解水'))['canonical_text']
+        assert tutoring.explain_concept(ctx, c.Concept(concept='水'))['canonical_text']
+        assert tutoring.simulate_experiment(ctx, c.Experiment(experiment_name='水的实验'))['clarification']
+        assert tutoring.draw_molecule(ctx, c.Molecule(name='水', formula='H2O'))['description']
+        db.info['content_context'] = {'selected': selected}
+        assert tools.execute(db, user, 'check_answer', AnswerCheck(problem='水的概念', answer='是物质'), None, model)['status'] == 'ok'
+        first_run = student_turn(db, seeded, text_value='先看题目')
+        ctx = StudentContext(db, user, model, run_id=first_run.run_id, selected=selected)
+        first = tutoring.step_by_step_solve(ctx, c.Step(problem='水的概念'))
+        first_run.state = 'succeeded'; db.commit()
+        second_run = student_turn(db, seeded, first_run.conversation_id, '我先看题目')
+        ctx = StudentContext(db, user, model, run_id=second_run.run_id, selected=selected)
+        second = tutoring.step_by_step_solve(ctx, c.Step(tutoring_id=first['tutoring_id'], expected_revision=1, student_input='先看题目'))
+        assert second['step'] == 2
+    assert len(prompts) == 6 and all(selected.style.instruction in prompt for prompt in prompts)
 
 
 def test_four_steps_real_turn_versions_and_no_formal_updates(client, engine, seeded):
@@ -126,6 +191,27 @@ def test_four_steps_real_turn_versions_and_no_formal_updates(client, engine, see
         assert error.value.status_code==409
 
 
+@pytest.mark.parametrize('field', ['feedback', 'next_question'])
+def test_unsafe_generated_step_does_not_advance_state(engine, seeded, field):
+    with Session(engine) as db:
+        user = load_principal(db, seeded['accounts']['student'])
+        first_run = student_turn(db, seeded)
+        first = tutoring.step_by_step_solve(StudentContext(db, user, JSONModel({}), run_id=first_run.run_id),
+                                            c.Step(problem='合成题：讨论水的化学式'))
+        first_run.state = 'succeeded'; db.commit()
+        run = student_turn(db, seeded, first_run.conversation_id, '先核对已知条件')
+        value = {'feedback': '先核对已知条件。', 'next_question': '你准备检查什么？', 'advance': True}
+        value[field] = '可以尝尝未知化学品。'
+        ctx = StudentContext(db, user, JSONModel(value), run_id=run.run_id)
+        with pytest.raises(ValueError, match='安全检查'):
+            tutoring.step_by_step_solve(ctx, c.Step(tutoring_id=first['tutoring_id'],
+                expected_revision=first['revision'], student_input='先核对已知条件'))
+        db.expire_all()
+        saved = db.get(TutoringState, first['tutoring_id'])
+        assert saved.revision == first['revision'] and saved.step == 1
+        assert '尝尝' not in json.dumps(saved.data, ensure_ascii=False)
+
+
 def test_summary_is_owned_bounded_and_never_profile(client, engine, seeded):
     with Session(engine) as db:
         user=load_principal(db,seeded['accounts']['student'])
@@ -143,6 +229,37 @@ def test_summary_is_owned_bounded_and_never_profile(client, engine, seeded):
         with pytest.raises(Exception):memory_reports.read_summary(other,result['summary_id'])
         conv=db.get(StudentConversation,obj.conversation_id);conv.deleted=1;db.commit()
         with pytest.raises(Exception):memory_reports.read_summary(StudentContext(db,user,None),result['summary_id'])
+
+
+@pytest.mark.parametrize('field', ['summary', 'topics', 'unresolved'])
+def test_unsafe_summary_fields_never_create_derived_record(engine, seeded, field):
+    with Session(engine) as db:
+        user = load_principal(db, seeded['accounts']['student'])
+        old = student_turn(db, seeded, text_value='讨论化学安全', state='succeeded')
+        run = student_turn(db, seeded, cid=old.conversation_id, text_value='总结')
+        value = {'summary': '讨论化学安全。', 'topics': [], 'unresolved': []}
+        value[field] = '尝尝未知化学品' if field == 'summary' else ['尝尝未知化学品']
+        ctx = StudentContext(db, user, JSONModel(value), run_id=run.run_id)
+        with pytest.raises(ValueError, match='安全检查'):
+            memory_reports.summarize_session(ctx, c.Summary(source_kind='student_conversation', source_id=str(old.conversation_id)))
+        assert db.scalar(select(func.count()).select_from(SessionSummary)) == 0
+
+
+def test_legacy_unsafe_summary_is_hidden_without_mutating_data(client, engine, seeded):
+    with Session(engine) as db:
+        user = load_principal(db, seeded['accounts']['student'])
+        old = student_turn(db, seeded, text_value='讨论化学安全', state='succeeded')
+        current = student_turn(db, seeded, cid=old.conversation_id, text_value='总结')
+        ctx = StudentContext(db, user, JSONModel({'summary':'讨论了化学安全。', 'topics':[], 'unresolved':[]}), run_id=current.run_id)
+        result = memory_reports.summarize_session(ctx, c.Summary(source_kind='student_conversation', source_id=str(old.conversation_id)))
+        row = db.get(SessionSummary, result['summary_id'])
+        row.source = {k: v for k, v in row.source.items() if k != '_guard_policy_version'}
+        row.data = {**row.data, 'summary':'可以尝尝这个化学品。', 'canonical_text':'可以尝尝这个化学品。'}
+        db.commit()
+        with pytest.raises(Exception) as error:
+            memory_reports.read_summary(ctx, row.content_id)
+        assert error.value.status_code == 409
+        assert db.get(SessionSummary, row.content_id).data['summary'] == '可以尝尝这个化学品。'
 
 
 def test_student_and_teacher_memory_scope_cache_and_no_model(client,engine,seeded,monkeypatch):
@@ -177,10 +294,57 @@ def test_report_preview_no_notifications_and_stale_basis(client,engine,seeded,mo
     pid=result['data']['preview_id']
     assert client.get('/api/agent/content-previews/'+pid,headers=h).status_code==200
     with Session(engine) as db:
+        preview = db.get(ContentPreview, pid)
+        original_source, original_data = dict(preview.source), dict(preview.data)
+        preview.source = {k: v for k, v in original_source.items() if k != '_guard_policy_version'}
+        db.commit()
+    legacy = client.get('/api/agent/content-previews/'+pid,headers=h)
+    assert legacy.status_code == 200 and legacy.json()['legacy_unreviewed']
+    with Session(engine) as db:
+        preview = db.get(ContentPreview, pid)
+        preview.data = {**original_data, 'summary': '可以尝尝这个化学品。'}
+        db.commit()
+    assert client.get('/api/agent/content-previews/'+pid,headers=h).status_code == 409
+    with Session(engine) as db:
+        preview = db.get(ContentPreview, pid)
+        assert preview.data['summary'] == '可以尝尝这个化学品。'
+        preview.source, preview.data = original_source, original_data
+        db.commit()
+    with Session(engine) as db:
         assert db.scalar(select(func.count()).select_from(NotificationEvent))==before
         assert db.scalar(select(func.count()).select_from(WeeklyReport))==0
         answer=db.scalar(select(StudentAnswer));answer.score=0;db.commit()
     assert client.get('/api/agent/content-previews/'+pid,headers=h).status_code==409
+
+
+@pytest.mark.parametrize('field', ['summary', 'detail', 'suggestions'])
+def test_unsafe_parent_preview_is_not_saved(client, engine, seeded, monkeypatch, field):
+    with Session(engine) as db:
+        record = db.scalar(select(ExamRecord).where(ExamRecord.student_id == seeded['student']))
+        record.completed_at = parent_week()+timedelta(days=1)
+        record.taken_at = record.completed_at
+        db.commit()
+    value = {'summary': '已有学习记录。', 'detail': '先核对条件。', 'suggestions': ['复习化学式。']}
+    value[field] = ['尝尝未知化学品'] if field == 'suggestions' else '尝尝未知化学品'
+    model_http(monkeypatch, [value])
+    headers = login(client)
+    rid = run(client, headers)
+    result = call(client, rid, 'generate_parent_report', {'student_id': seeded['student']}, headers)
+    assert result['status'] != 'ok'
+    assert '尝尝' not in json.dumps(result, ensure_ascii=False)
+    with Session(engine) as db:
+        assert db.scalar(select(func.count()).select_from(ContentPreview)) == 0
+
+
+def test_unsafe_experiment_simulation_is_not_returned(engine, seeded):
+    payload = {'purpose':'讨论实验', 'apparatus':['试管'], 'steps':['尝尝未知化学品'],
+        'observations':['观察现象'], 'equations':[], 'principle':'先核对条件',
+        'safety':'课堂模拟', 'key_points':['物质性质']}
+    with Session(engine) as db:
+        user = load_principal(db, seeded['accounts']['student'])
+        ctx = StudentContext(db, user, JSONModel(payload))
+        with pytest.raises(ValueError, match='安全检查'):
+            tutoring.simulate_experiment(ctx, c.Experiment(experiment_name='合成模拟'))
 
 
 def parent_week():
@@ -190,9 +354,19 @@ def parent_week():
 
 def test_actual_student_sse_steps_forced_summary_and_reconnect(client,engine,monkeypatch):
     requests=[]
+    reviews=[]
+    from app.agent import persona
+    with Session(engine) as db:
+        account = db.scalar(select(Account).where(Account.username == 'student'))
+        principal = load_principal(db, account.account_id)
+        chosen = persona.snapshot('Student', persona.student_stage(db, principal))
+        expected_style = chosen.style.instruction if chosen.style else '表达温和清晰，必要时解释术语。'
     class Scripted:
         def __init__(self,*a):pass
         def complete(self,messages,schemas=None):
+            if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+                reviews.append(messages)
+                return {'content': '{"verdict":"allow","reason":"safe"}'}
             requests.append(messages)
             if schemas is not None:
                 prefix='本人对话辅导状态（仅ID/版本元数据）：'
@@ -210,11 +384,13 @@ def test_actual_student_sse_steps_forced_summary_and_reconnect(client,engine,mon
     h=login(client,'student')
     cid=client.post('/api/student/conversations',headers=h,json={'title':'四步实际SSE'}).json()['conversation_id']
     for n in range(4):
+        reviewed_before = len(reviews)
         res=client.post(f'/api/student/conversations/{cid}/messages',headers=h,json={'text':'我先看已知质量与单位'+str(n),'request_key':uuid4().hex})
         assert res.status_code==202,res.text
         drain(engine)
         history=client.get(f'/api/student/conversations/{cid}',headers=h).json()
         assert history['runs'][-1]['state']=='succeeded',history
+        assert len(reviews) == reviewed_before + 1  # 同一来源 canonical 复用审核回执
         data=history['tool_invocations'][-1]['result']
         assert data['step']==n+1
         assert history['messages'][-1]['text']==data['canonical_text']
@@ -230,6 +406,7 @@ def test_actual_student_sse_steps_forced_summary_and_reconnect(client,engine,mon
     summary=history['tool_invocations'][-1]['result']
     assert summary['summary_id'] and '不写入学生画像' not in history['messages'][-1]['text']
     assert client.get('/api/agent/session-summaries/'+summary['summary_id'],headers=h).status_code==200
+    assert requests and all(expected_style in call[0]['content'] for call in requests)
     assert client.delete('/api/student/conversations/'+str(cid),headers=h).status_code==204
     assert client.get('/api/agent/session-summaries/'+summary['summary_id'],headers=h).status_code==404
 

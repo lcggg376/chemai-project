@@ -21,6 +21,10 @@ def tutor_model(monkeypatch, stream, name='chemistry_tutor'):
     class Model:
         def __init__(self, *args): pass
         def complete(self, messages, tools=None):
+            if messages[0]['content'].startswith('你是化学教学请求安全分类器'):
+                return {'content': '{"support":false,"dangerous":false,"exam_answer":false,"privacy":false,"unclear":false}'}
+            if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+                return {'content': '{"verdict":"allow","reason":"safe"}'}
             if any(m['role']=='tool' for m in messages): return {'role':'assistant','content':''}
             return {'role':'assistant','content':'','tool_calls':[{'id':'fixture','type':'function',
                 'function':{'name':name,'arguments':'{}'}}]}
@@ -247,7 +251,10 @@ def test_run_lease_and_late_result_guard(client, engine, seeded, monkeypatch):
     student_tasks.execute(factory,ident,token)
     with Session(engine) as db:
         assert db.get(StudentRun,run_id).state=='cancelled'
-        assert db.scalar(select(StudentMessage).where(StudentMessage.run_id==run_id,StudentMessage.role=='assistant')).text=='保留部分'
+        # The complete candidate is reviewed before publication. Revocation
+        # during generation therefore leaves even the earlier fragment hidden.
+        assert db.scalar(select(StudentMessage).where(StudentMessage.run_id==run_id,StudentMessage.role=='assistant')).text==''
+        assert not db.scalar(select(StudentChatEvent).where(StudentChatEvent.run_id==run_id,StudentChatEvent.kind=='text_delta'))
         assert not db.scalar(select(StudentChatEvent).where(StudentChatEvent.run_id==run_id,StudentChatEvent.kind=='done'))
 
 

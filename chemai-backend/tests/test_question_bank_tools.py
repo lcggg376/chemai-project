@@ -55,7 +55,10 @@ def model_http(monkeypatch, outputs):
     iterator = iter(outputs)
     original = httpx.Client
     def handler(request):
-        requests.append(json.loads(request.content))
+        body = json.loads(request.content)
+        if body['messages'][0]['content'].startswith('你是化学教学内容安全审核器'):
+            return httpx.Response(200, json={'choices': [{'finish_reason': 'stop', 'message': {'role': 'assistant', 'content': '{"verdict":"allow","reason":"safe"}'}}]})
+        requests.append(body)
         value = next(iterator)
         if isinstance(value, Exception):
             raise value
@@ -79,6 +82,8 @@ def generate_one(client, monkeypatch, h=None, data=None):
 def save_preview(client, rid, d, bank, h=None):
     result = call(client, rid, 'save_to_bank', {'drafts': [{'draft_id': d['draft_id'], 'revision': d['revision']}], 'bank_id': bank}, h)
     assert result['status'] == 'pending_approval', result
+    assert result['guard']['code'] == 'requires_approval_blocked'
+    assert result['guard']['action_id'] == result['data']['action_id']
     return result['data']['action_id']
 
 
@@ -126,7 +131,9 @@ def test_persisted_limits_dedup_call_conflict_and_interrupted(client, engine):
     h = login(client)
     rid = run(client, h)
     a = call(client, rid, 'list_banks', {}, h, 'first')
-    assert call(client, rid, 'list_banks', {}, h, 'different-id') == a
+    replay = call(client, rid, 'list_banks', {}, h, 'different-id')
+    assert replay['data'] == a['data'] and replay['status'] == a['status']
+    assert replay['guard']['code'] == 'dedup_skipped' and not replay['guard']['executed']
     call(client, rid, 'list_banks', {'offset': 1}, h, 'different-id', expected=409)
     call(client, rid, 'list_banks', {'offset': 1}, h, 'first', expected=409)
     assert call(client, rid, 'list_banks', {'offset': 1}, h)['status'] == 'limit_exceeded'
@@ -141,6 +148,63 @@ def test_persisted_limits_dedup_call_conflict_and_interrupted(client, engine):
     assert call(client, rid, 'generate_questions', {'knowledge_points': ['氧化还原反应'], 'difficulty': 'hard'}, h, 'new')['status'] == 'unavailable'
     # Completed observations remain available through a fresh HTTP session.
     assert client.get(f'/api/agent/tool-runs/{rid}', headers=h).json()['calls']['new']['state'] == 'completed'
+
+
+def test_invalid_arguments_do_not_consume_guard_budget(client):
+    h = login(client)
+    rid = run(client, h)
+    invalid = call(client, rid, 'delete_bank', {'bank_id': 1, 'approve': True}, h, 'invalid-approval')
+    assert invalid['status'] == 'invalid_arguments'
+    assert invalid['guard']['code'] == 'missing_prerequisites' and not invalid['guard']['executed']
+    assert client.get(f'/api/agent/tool-runs/{rid}', headers=h).json()['calls'] == {}
+
+
+def test_legacy_tool_observation_filters_unsafe_generated_text(client, engine):
+    h = login(client)
+    rid = run(client, h)
+    old_result = {'tool': 'simulate_experiment', 'status': 'ok', 'error': None,
+                  'data': {'canonical_text': '可以尝尝这个化学品。'}}
+    with Session(engine) as db:
+        row = db.get(ToolRun, rid)
+        row.calls = {'old': {'tool': 'simulate_experiment', 'hash': 'old',
+                             'state': 'completed', 'result': old_result}}
+        db.commit()
+    response = client.get(f'/api/agent/tool-runs/{rid}', headers=h).json()
+    assert response['calls']['old']['result']['status'] == 'not_found'
+    assert '尝尝' not in json.dumps(response, ensure_ascii=False)
+    with Session(engine) as db:
+        assert db.get(ToolRun, rid).calls['old']['result'] == old_result
+
+
+def test_concurrent_duplicate_tool_call_is_dispatched_only_once(client, monkeypatch):
+    import threading
+    from dataclasses import replace
+    h = login(client)
+    rid = run(client, h)
+    entered, release = threading.Event(), threading.Event()
+    teacher.groups()
+    original = teacher.REGISTRY['list_banks']
+    calls = []
+    def slow(ctx, args):
+        calls.append(1)
+        entered.set()
+        assert release.wait(5)
+        return original.handler(ctx, args)
+    monkeypatch.setitem(teacher.REGISTRY, 'list_banks', replace(original, handler=slow))
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(call, client, rid, 'list_banks', {}, h, 'parallel-first')
+        try:
+            assert entered.wait(5)
+            duplicate = call(client, rid, 'list_banks', {}, h, 'parallel-second')
+            assert duplicate['status'] == 'in_progress'
+            assert duplicate['guard']['code'] == 'dedup_skipped'
+            assert not duplicate['guard']['executed']
+        finally:
+            release.set()
+        first = pending.result()
+    assert len(calls) == 1 and first['status'] == 'ok'
+    replay = call(client, rid, 'list_banks', {}, h, 'parallel-second')
+    assert replay['data'] == first['data'] and replay['guard']['replay_of'] == 'parallel-first'
 
 
 def test_list_pagination_and_workbench_are_read_only(client, seeded):
@@ -188,6 +252,11 @@ def test_save_confirmation_warning_idempotency_and_source(client, monkeypatch, e
     before = client.get('/api/workbench/questions', headers=h).json()['total']
     aid = save_preview(client, rid, d, bank, h)
     assert client.get('/api/workbench/questions', headers=h).json()['total'] == before
+    spoken = client.post(f'/api/agent/tool-actions/{aid}/confirm', headers=h,
+                         json={'approve': '确认', 'reviewed_warning': True})
+    assert spoken.status_code == 422
+    with Session(engine) as db:
+        assert db.get(ToolAction, aid).state == 'pending'
     confirm(client, aid, h=h, reviewed=False, expected=409)
     confirm(client, aid, h=login(client, 'teacher2'), expected=404)
     with ThreadPoolExecutor(max_workers=2) as pool:

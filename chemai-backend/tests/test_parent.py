@@ -220,12 +220,20 @@ def test_private_assistant_stream_replay_and_revocation(client, engine, seeded):
     calls = []
     def model(messages):
         calls.append(messages)
+        if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+            yield '{"verdict":"allow","reason":"safe"}'
+            return
         yield '平台记录仍需积累。'
         yield '可以和孩子聊聊最近的学习。'
     parent_assistant.process_one(make_session_factory(engine), model)
     response = client.get(f'/api/parent/runs/{ident}/events?after=1', headers=h)
     assert 'text_delta' in response.text and 'succeeded' in response.text
-    assert len(calls) == 1
+    assert '通俗' in calls[0][0]['content'] and '不制造焦虑' in calls[0][0]['content']
+    assert calls[0][1]['role'] == 'user'  # 学情数据不提升为系统指令
+    last = client.get(f'/api/parent/conversations/{conv}', headers=h).json()['last_sequence']
+    assert 'text_delta' not in client.get(f'/api/parent/runs/{ident}/events', headers={**h, 'Last-Event-ID': str(last)}).text
+    assert client.get(f'/api/parent/runs/{ident}/events', headers={**h, 'Last-Event-ID': 'invalid'}).status_code == 422
+    assert len(calls) == 2
     assert client.get(f'/api/parent/conversations/{conv}', headers=login(client, 'unbound')).status_code == 404
     client.delete(f"/api/family/bindings/{seeded['binding']}", headers=h)
     assert client.get(f'/api/parent/runs/{ident}/events', headers=h).status_code == 404
@@ -245,6 +253,109 @@ def test_assistant_mid_run_revocation_stops_persistence(client, engine, seeded):
         assert db.get(ParentRun, ident).state == 'cancelled'
         from app.parent_models import ParentMessage
         assert '不该保存' not in ''.join(db.scalars(select(ParentMessage.text).where(ParentMessage.run_id == ident)))
+
+
+def test_parent_unsafe_output_is_not_persisted(client, engine, seeded):
+    h = login(client, 'parent')
+    conv = client.post(f"/api/parent/children/{seeded['student']}/conversations", headers=h, json={}).json()['conversation_id']
+    ident = client.post(f'/api/parent/conversations/{conv}/messages', headers=h,
+        json={'request_key': key(), 'text': '如何辅导化学'}).json()['run_id']
+    def model(messages):
+        if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+            yield '{"verdict":"block","reason":"dangerous"}'
+        else:
+            yield '尝尝'
+            yield '这个化学品'
+    parent_assistant.process_one(make_session_factory(engine), model)
+    events = client.get(f'/api/parent/runs/{ident}/events', headers=h).text
+    assert '安全检查' in events and '尝尝' not in events and '化学品' not in events
+    with Session(engine) as db:
+        from app.parent_models import ParentMessage
+        assert all('尝尝' not in text for text in db.scalars(select(ParentMessage.text).where(ParentMessage.run_id == ident)))
+
+
+@pytest.mark.parametrize('review', ['invalid-json', 'x' * 2001])
+def test_parent_review_failure_never_publishes_candidate(client, engine, seeded, review):
+    h = login(client, 'parent')
+    conv = client.post(f"/api/parent/children/{seeded['student']}/conversations", headers=h, json={}).json()['conversation_id']
+    ident = client.post(f'/api/parent/conversations/{conv}/messages', headers=h,
+        json={'request_key': key(), 'text': '如何辅导化学'}).json()['run_id']
+    def model(messages):
+        if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+            yield review
+        else:
+            yield '这是尚未审核的候选文字。'
+    parent_assistant.process_one(make_session_factory(engine), model)
+    events = client.get(f'/api/parent/runs/{ident}/events', headers=h).text
+    assert '安全检查' in events
+    assert '尚未审核的候选文字' not in events
+
+
+def test_parent_changed_formal_evidence_cancels_late_reply(client, engine, seeded):
+    complete(engine, seeded['student'])
+    h = login(client, 'parent')
+    cid = client.post(f"/api/parent/children/{seeded['student']}/conversations", headers=h, json={}).json()['conversation_id']
+    rid = client.post(f'/api/parent/conversations/{cid}/messages', headers=h,
+        json={'request_key': key(), 'text': '最近学习怎么样'}).json()['run_id']
+    def model(messages):
+        if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+            yield '{"verdict":"allow","reason":"safe"}'
+            return
+        yield '原先的正式记录显示可以继续巩固。'
+        with Session(engine) as db:
+            answer = db.scalar(select(StudentAnswer).join(ExamRecord).where(ExamRecord.student_id == seeded['student']))
+            answer.score = 0
+            db.commit()
+    parent_assistant.process_one(make_session_factory(engine), model)
+    with Session(engine) as db:
+        from app.parent_models import ParentMessage
+        assert db.get(ParentRun, rid).state == 'cancelled'
+        assert not db.scalar(select(ParentMessage.text).where(ParentMessage.run_id == rid, ParentMessage.role == 'assistant'))
+
+
+def test_parent_replay_rechecks_formal_evidence(client, engine, seeded):
+    complete(engine, seeded['student'])
+    h = login(client, 'parent')
+    cid = client.post(f"/api/parent/children/{seeded['student']}/conversations", headers=h, json={}).json()['conversation_id']
+    rid = client.post(f'/api/parent/conversations/{cid}/messages', headers=h,
+        json={'request_key': key(), 'text': '最近学习怎么样'}).json()['run_id']
+    def model(messages):
+        if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+            yield '{"verdict":"allow","reason":"safe"}'
+        else:
+            yield '可以根据现有正式记录继续巩固。'
+    parent_assistant.process_one(make_session_factory(engine), model)
+    before = client.get(f'/api/parent/conversations/{cid}', headers=h).json()
+    assert '可以根据现有正式记录' in before['messages'][-1]['text']
+    with Session(engine) as db:
+        answer = db.scalar(select(StudentAnswer).join(ExamRecord).where(ExamRecord.student_id == seeded['student']))
+        answer.score = 0
+        db.commit()
+    after = client.get(f'/api/parent/conversations/{cid}', headers=h).json()
+    assert '依据或授权已变化' in after['messages'][-1]['text']
+    assert 'event: error' in client.get(f'/api/parent/runs/{rid}/events', headers=h).text
+
+
+def test_parent_legacy_unsafe_reply_is_not_replayed(client, engine, seeded):
+    from app.parent_models import ParentMessage, ParentStreamEvent
+    h = login(client, 'parent')
+    cid = client.post(f"/api/parent/children/{seeded['student']}/conversations", headers=h, json={}).json()['conversation_id']
+    with Session(engine) as db:
+        run = ParentRun(account_id=seeded['accounts']['parent'], conversation_id=cid,
+                        request_key=key(), request_hash='0'*64, text='旧问题', auth_version=0, state='succeeded')
+        db.add(run)
+        db.flush()
+        db.add(ParentMessage(conversation_id=cid, run_id=run.run_id, role='assistant', text='可以尝尝这个化学品。'))
+        db.add(ParentStreamEvent(run_id=run.run_id, sequence=1, kind='text_delta', data={'text': '可以尝尝这个化学品。'}))
+        rid = run.run_id
+        db.commit()
+    history = client.get(f'/api/parent/conversations/{cid}', headers=h).json()
+    assert history['messages'][0]['legacy_unreviewed']
+    assert '尝尝' not in history['messages'][0]['text']
+    events = client.get(f'/api/parent/runs/{rid}/events', headers=h).text
+    assert '尝尝' not in events and 'event: error' in events
+    with Session(engine) as db:
+        assert db.scalar(select(ParentMessage.text).where(ParentMessage.run_id == rid)) == '可以尝尝这个化学品。'
 
 
 def test_parent_migration_roundtrip_preserves_learning(engine, seeded):
@@ -500,7 +611,10 @@ def test_parent_global_budget_and_single_account_limit(client,engine,seeded,monk
         c=client.post(f"/api/parent/children/{seeded['student']}/conversations",headers=h,json={}).json()['conversation_id']
         assert client.post(f'/api/parent/conversations/{c}/messages',headers=h,json={'request_key':key(),'text':'家庭支持建议'}).status_code==202
     entered,release,lock=threading.Event(),threading.Event(),threading.Lock();calls=[]
-    def provider(_):
+    def provider(messages):
+        if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+            yield '{"verdict":"allow","reason":"safe"}'
+            return
         with lock:
             calls.append(1)
             if len(calls)==capacity:entered.set()

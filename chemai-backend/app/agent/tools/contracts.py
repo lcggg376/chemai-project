@@ -173,12 +173,22 @@ class WorkbenchResult(Strict):
     automatic_save: bool = False
 
 
+class GuardInfo(Strict):
+    code: str
+    executed: bool
+    recoverable: bool = True
+    replay_of: str | None = None
+    action_id: str | None = None
+
+
 class Result(Strict):
     status: Literal['ok', 'partial', 'not_found', 'pending_approval', 'needs_selection',
                     'invalid_arguments', 'limit_exceeded', 'in_progress', 'unavailable', 'error']
     tool: str
     data: dict = Field(default_factory=dict)
     error: str | None = None
+    guard: GuardInfo | None = None
+    legacy_unreviewed: bool = False
 
 
 class NewRun(Strict):

@@ -60,8 +60,16 @@ def tool_run(run_id: str, db: DB, user: User):
     run = ctx.current(allow_expired=True)
     drafts = db.scalars(select(ToolDraft).where(ToolDraft.run_id == run_id, ToolDraft.account_id == user.account_id).order_by(ToolDraft.created_at, ToolDraft.draft_id))
     actions = db.scalars(select(ToolAction).where(ToolAction.run_id == run_id, ToolAction.account_id == user.account_id))
-    calls = {key: {**v, 'result': teacher_tools.visible_observation(ctx, v.get('result'))}
-             for key, v in run.calls.items()}
+    calls = {}
+    for key, value in run.calls.items():
+        observed = teacher_tools.visible_observation(ctx, value.get('result'))
+        # Arguments can contain a former child identifier or private query.
+        # If the result has lost authorization, do not leak its old scope via
+        # the call metadata either.
+        original = value.get('result') or {}
+        hidden = bool(original and observed and observed.get('status') == 'not_found'
+                      and (observed.get('data') != original.get('data') or observed.get('error') != original.get('error')))
+        calls[key] = {**value, **({'arguments': {}} if hidden else {}), 'result': observed}
     plans = db.scalars(select(PlanDraft).where(PlanDraft.account_id == user.account_id, PlanDraft.run_id == run_id)).all() if user.role == 'teacher' else []
     return {'run_id': run_id, 'calls': calls, 'drafts': [draft_view(d) for d in drafts],
             'plan_drafts': [plan_tools.view(ctx, p) for p in plans if safe_plan(ctx, p)],
