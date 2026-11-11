@@ -122,6 +122,15 @@ def assign_adaptive_practice(ctx, args):
 
 def process_one(factory, ident=None):
     """Lease one batch of read-only ZPD work; resume only uncomputed rows."""
+    # An empty scheduler must not compete with request transactions for SQLite's
+    # writer. This scan is advisory; the leased state is rechecked below.
+    available = select(PracticePreview.preview_id).where(or_(PracticePreview.state == 'preparing',
+        (PracticePreview.state == 'running') & (PracticePreview.lease_until < utcnow())))
+    if ident:
+        available = available.where(PracticePreview.preview_id == ident)
+    with factory() as scan:
+        if scan.scalar(available.limit(1)) is None:
+            return False
     token = str(uuid4())
     with factory() as db, write_transaction(db):
         query = select(PracticePreview).where(or_(PracticePreview.state == 'preparing',
