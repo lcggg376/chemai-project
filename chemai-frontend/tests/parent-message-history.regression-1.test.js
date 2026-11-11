@@ -1,3 +1,4 @@
+import {createApiClient} from '../src/apiClient.js'
 // Regression: PAR-QA-003 - Message details replaced the filtered list in history.
 // Found by /qa on 2026-11-10
 // Report: .gstack/qa-reports/qa-report-localhost-parent-2026-11-10.md
@@ -22,7 +23,7 @@ async function mountParent(){
  code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace(/import\s+['"][^'"\n]+['"]/g,'').replace('export default','return')
  const stub={render:()=>Vue.h('div')}
  const notifications={props:['initialChild','initialUnread','initialMessage'],emits:['detail'],setup(p,{emit}){return ()=>Vue.h('div',{},[Vue.h('span',{},`${p.initialChild}:${p.initialUnread}:${p.initialMessage||''}`),Vue.h('button',{onClick:()=>emit('detail',7)},'打开消息'),Vue.h('button',{onClick:()=>emit('detail',null)},'返回列表')])}}
- const component=new Function('Vue','parentRoute','parentNext','ParentLearning','ParentChat','NotificationCenter','FamilyConnect','sessionStorage','location','history','window','document','fetch','setInterval','clearInterval',code)({...Vue,vModelText:{},vModelSelect:{}},parentRoute,parentNext,stub,stub,notifications,stub,storage,location,history,window,document,fetch,()=>1,()=>{})
+ const component=new Function('createApiClient','Vue','parentRoute','parentNext','ParentLearning','ParentChat','NotificationCenter','FamilyConnect','sessionStorage','location','history','window','document','fetch','setInterval','clearInterval',code)(createApiClient,{...Vue,vModelText:{},vModelSelect:{}},parentRoute,parentNext,stub,stub,notifications,stub,storage,location,history,window,document,fetch,()=>1,()=>{})
  const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
  const detach=e=>{if(e.parent){const c=e.parent.children;c.splice(c.indexOf(e),1);e.parent=null}}
  const renderer=Vue.createRenderer({createElement:t=>node(t),createText:t=>node('#text',t),createComment:t=>node('#comment',t),setText:(e,t)=>e.text=t,setElementText:(e,t)=>{e.text=t;e.children=[]},patchProp:(e,k,p,n)=>e.props[k]=n,insert:(e,p,a)=>{detach(e);e.parent=p;const i=a?p.children.indexOf(a):-1;if(i<0)p.children.push(e);else p.children.splice(i,0,e)},remove:detach,parentNode:e=>e.parent,nextSibling:e=>e.parent?.children[e.parent.children.indexOf(e)+1]})

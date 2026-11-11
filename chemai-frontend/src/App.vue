@@ -1,4 +1,6 @@
 <script setup>
+import {workbenchTab,workbenchURL} from './workbenchRoutes.js'
+import {createApiClient} from './apiClient.js'
 import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { render } from './formula.js'
 import BankManager from './BankManager.vue'
@@ -26,7 +28,7 @@ window.addEventListener('review-updated',refreshReviewBadge)
 const badgeTimer=setInterval(refreshReviewBadge,30000)
 onBeforeUnmount(()=>{clearInterval(badgeTimer);window.removeEventListener?.('focus',refreshReviewBadge);window.removeEventListener?.('review-updated',refreshReviewBadge)})
 const token = ref(sessionStorage.getItem('chemai_token') || '')
-const user = ref(null), username = ref(''), password = ref(''), tab = ref(['/ocr-grading','/ocr','/ocr/grading'].includes(location.pathname)?'ocr':location.pathname==='/notifications'?'notifications':location.pathname==='/dashboard'?'dashboard':location.pathname==='/warnings'?'warnings':location.pathname==='/review'?'review':location.pathname.startsWith('/wrong')?'wrong':location.pathname.startsWith('/practice')?'practice':location.pathname==='/diagnosis'?'diagnosis':location.pathname==='/exam-banks'?'bank':'create'), mode = ref('ai')
+const user = ref(null), username = ref(''), password = ref(''), tab = ref(workbenchTab(location.pathname,history.state)), mode = ref('ai')
 watch(user,refreshReviewBadge)
 watch(()=>user.value?.account_id,()=>{warningBadge?.stop();warningBadge=null;warningCount.value=null;warningBadgeError.value=false;if(user.value?.role==='teacher'&&typeof document!=='undefined')warningBadge=startWarningBadge({api,isTeacher:()=>user.value?.role==='teacher',update:state=>{warningCount.value=state.count;warningBadgeError.value=state.error}})})
 const busy = ref(false), error = ref(''), notice = ref(''), banks = ref([]), rows = ref([]), total = ref(0)
@@ -46,23 +48,18 @@ function askDiscard(message){if(!dirty.value)return Promise.resolve(true);discar
 function answerDiscard(answer){discardPrompt.value='';const resolve=discardResolve;discardResolve=null;resolve?.(answer)}
 let toastTimer, listVersion = 0
 function tell(message) { notice.value=message; clearTimeout(toastTimer); toastTimer=setTimeout(()=>notice.value='',3500) }
-async function api(path, options={}) {
-  const requestToken=token.value
-  const response=await fetch('/api'+path,{...options,headers:{...(requestToken?{Authorization:'Bearer '+requestToken}:{}),...(options.body instanceof URLSearchParams||options.body instanceof FormData?{}:{'Content-Type':'application/json'}),...options.headers}})
-  const data=response.status===204?null:response.ok&&options.responseType==='blob'?await response.blob():await response.json()
-  if(requestToken!==token.value)throw new Error('账号已切换，请重新读取')
-  if (!response.ok) {
-    if(response.status===401) { token.value='';user.value=null;sessionStorage.removeItem('chemai_token');form.value=blank();dirty.value=false;rows.value=[];banks.value=[];report.value=null;reviewed.value=false;editId.value=null;draftToken.value=null;generated.value=false;preview.value=false }
-    const detail=data?.detail
-    if(detail?.audit_report) report.value=detail.audit_report
-    throw Object.assign(new Error(typeof detail==='string'?detail:detail?.message || (response.status===422?(path.startsWith('/diagnosis')?'请检查诊断类型、原因与阈值（1–20整数）':'请检查必填字段、选项和知识点标签'):'请求失败，请稍后重试')),{status:response.status,detail})
-  }
-  return data
-}
+let accountGeneration=0,appAlive=true
+onBeforeUnmount(()=>{appAlive=false;accountGeneration++})
+const api=createApiClient({fetch,getSession:()=>({token:token.value,version:accountGeneration}),
+ isCurrent:s=>appAlive&&s.version===accountGeneration&&s.token===token.value,
+ onUnauthorized:()=>{accountGeneration++;token.value='';user.value=null;sessionStorage.removeItem('chemai_token');form.value=blank();dirty.value=false;rows.value=[];banks.value=[];report.value=null;reviewed.value=false;editId.value=null;draftToken.value=null;generated.value=false;preview.value=false},
+ onDetail:detail=>{if(detail?.audit_report)report.value=detail.audit_report},
+ errorMessage:(path,status,detail)=>typeof detail==='string'?detail:detail?.message||(status===422?(path.startsWith('/diagnosis')?'请检查诊断类型、原因与阈值（1–20整数）':'请检查必填字段、选项和知识点标签'):'请求失败，请稍后重试')
+})
 async function perform(fn) { if(busy.value)return; busy.value=true; error.value=''; try {await fn()} catch(e){error.value=e.message} finally{busy.value=false} }
-async function loadIdentity() { user.value=await api('/auth/me'); if(user.value.role==='teacher')await loadBanks();else if(user.value.role==='student'){dirty.value=false;if(window.location?.assign){window.location.assign(studentRoute(location.pathname+(location.search||'')).url);return}if(!['practice','diagnosis','wrong','review'].includes(tab.value))tab.value='diagnosis'}else throw new Error('请使用教师或学生账号进入诊断与练习页面') }
+async function loadIdentity() { user.value=await api('/auth/me'); if(user.value.role==='teacher'){await loadBanks();if(tab.value==='history')await loadList()}else if(user.value.role==='student'){dirty.value=false;if(window.location?.assign){window.location.assign(studentRoute(location.pathname+(location.search||'')).url);return}if(!['practice','diagnosis','wrong','review'].includes(tab.value))tab.value='diagnosis'}else throw new Error('请使用教师或学生账号进入诊断与练习页面') }
 async function login() { await perform(async()=>{ const data=await api('/auth/login',{method:'POST',body:new URLSearchParams({username:username.value,password:password.value})}); token.value=data.access_token;sessionStorage.setItem('chemai_token',token.value);password.value='';await loadIdentity() }) }
-async function logout() {if(!window.dispatchEvent(new Event('practice-navigation',{cancelable:true})))return;if(!await askDiscard('当前有未保存的草稿，确认退出？'))return;token.value='';user.value=null;sessionStorage.removeItem('chemai_token');rows.value=[];form.value=blank();dirty.value=false;report.value=null;editId.value=null;draftToken.value=null;generated.value=false;error.value=''}
+async function logout() {if(!window.dispatchEvent(new Event('practice-navigation',{cancelable:true})))return;if(!await askDiscard('当前有未保存的草稿，确认退出？'))return;accountGeneration++;token.value='';user.value=null;sessionStorage.removeItem('chemai_token');rows.value=[];form.value=blank();dirty.value=false;report.value=null;editId.value=null;draftToken.value=null;generated.value=false;error.value=''}
 async function loadBanks() { let offset=0, all=[]; while(true){const data=await api('/banks?limit=100&offset='+offset);all.push(...data.items);if(all.length>=data.total)break;offset+=100}banks.value=all;if(!form.value.bank_id&&all.length)form.value.bank_id=all[0].bank_id }
 async function refreshBanks(){try{await loadBanks()}catch(e){error.value=e.message}}
 async function createBank(){await perform(async()=>{if(!bankName.value.trim())throw new Error('请输入题库名称');const bank=await api('/banks',{method:'POST',body:JSON.stringify({name:bankName.value.trim()})});banks.value.push(bank);form.value.bank_id=bank.bank_id;bankName.value='';tell('题库已创建')})}
@@ -85,11 +82,27 @@ async function setMode(next){if(busy.value||next===mode.value)return;if(!await a
 async function edit(row){if(busy.value)return;if(!await askDiscard('放弃当前未保存的修改并编辑此题？'))return;form.value={...row,options:row.options?.map(x=>x.text)||['','','',''],tags:row.knowledge_points.join('，'),bank_id:row.bank_id||''};editId.value=row.question_id;draftToken.value=null;generated.value=row.source==='ai';report.value=row.audit_report;reviewed.value=false;mode.value='manual';tab.value='create';dirty.value=false;preview.value=false}
 async function loadList(){const version=++listVersion;listBusy.value=true;error.value='';try {const params=new URLSearchParams({q:search.value,difficulty:filterDifficulty.value,source:filterSource.value,offset:page.value*20,limit:20});for(const [k,v]of [...params])if(v==='')params.delete(k);const data=await api('/workbench/questions?'+params);if(version===listVersion){rows.value=data.items;total.value=data.total}}catch(e){if(version===listVersion)error.value=e.message}finally{if(version===listVersion)listBusy.value=false}}
 async function remove(){await perform(async()=>{await api('/workbench/questions/'+deleteTarget.value.question_id,{method:'DELETE'});deleteTarget.value=null;if(rows.value.length===1&&page.value>0)page.value--;else await loadList();tell('题目已删除')})}
-let restoringHistory=false
-history.replaceState({...history.state,tab:tab.value},'',location.pathname+(location.search||''))
-let revertingPractice=false
-watch(tab,(next,old)=>{if(revertingPractice)return;if(['practice','wrong','review','warnings','ocr'].includes(old)&&!window.dispatchEvent(new Event('practice-navigation',{cancelable:true}))){revertingPractice=true;tab.value=old;revertingPractice=false;if(restoringHistory)history.pushState({tab:old},'',old==='ocr'?'/ocr-grading':old==='warnings'?'/warnings':old==='review'?'/review':old==='wrong'?'/wrong':'/practice');return}if(user.value?.role==='student'&&!['diagnosis','practice','wrong','review'].includes(next)){tab.value='diagnosis';history.replaceState({tab:'diagnosis'},'','/diagnosis');return}if(!restoringHistory)history.pushState({tab:next},'',next==='notifications'?'/notifications':next==='ocr'?'/ocr-grading':next==='dashboard'?'/dashboard':next==='warnings'?'/warnings':next==='review'?'/review':next==='wrong'?'/wrong':next==='practice'?(user.value?.role==='teacher'?'/practice/manage':'/practice'):next==='diagnosis'?'/diagnosis':next==='bank'?'/exam-banks':'/workbench')},{flush:'sync'})
-window.addEventListener('popstate',event=>{restoringHistory=true;try{tab.value=['/ocr-grading','/ocr','/ocr/grading'].includes(location.pathname)?'ocr':location.pathname==='/notifications'?'notifications':location.pathname==='/dashboard'?'dashboard':location.pathname==='/warnings'?'warnings':location.pathname==='/review'?'review':location.pathname.startsWith('/wrong')?'wrong':location.pathname.startsWith('/practice')?'practice':location.pathname==='/diagnosis'?'diagnosis':location.pathname==='/exam-banks'?'bank':event.state?.tab==='history'?'history':'create'}finally{restoringHistory=false}})
+let restoringHistory=false,revertingPractice=false
+let currentWorkbenchURL=location.pathname+(location.search||'')
+history.replaceState({...history.state,tab:tab.value},'',currentWorkbenchURL)
+watch(tab,(next,old)=>{
+ if(revertingPractice)return
+ if(['practice','wrong','review','warnings','ocr'].includes(old)&&!window.dispatchEvent(new Event('practice-navigation',{cancelable:true}))){
+  revertingPractice=true;tab.value=old;revertingPractice=false
+  if(restoringHistory)history.pushState({tab:old},'',currentWorkbenchURL)
+  return
+ }
+ if(user.value?.role==='student'&&!['diagnosis','practice','wrong','review'].includes(next)){
+  tab.value='diagnosis';currentWorkbenchURL=workbenchURL('diagnosis','student')
+  history.replaceState({tab:'diagnosis'},'',currentWorkbenchURL);return
+ }
+ if(!restoringHistory){currentWorkbenchURL=workbenchURL(next,user.value?.role);history.pushState({tab:next},'',currentWorkbenchURL)}
+},{flush:'sync'})
+window.addEventListener('popstate',event=>{
+ restoringHistory=true
+ try{const next=workbenchTab(location.pathname,event.state);tab.value=next;if(tab.value===next)currentWorkbenchURL=location.pathname+(location.search||'')}
+ finally{restoringHistory=false}
+})
 watch([tab,page],()=>{if(tab.value==='history'&&user.value?.role==='teacher')loadList()})
 watch([search,filterDifficulty,filterSource],()=>{if(page.value)page.value=0;else if(tab.value==='history')loadList()})
 watch(()=>JSON.stringify(payload()),()=>{dirty.value=true;report.value=null;reviewed.value=false},{flush:'sync'})

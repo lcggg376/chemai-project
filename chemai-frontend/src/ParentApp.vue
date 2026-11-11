@@ -1,4 +1,5 @@
 <script setup>
+import {createApiClient} from './apiClient.js'
 import {ref,computed,onMounted,onBeforeUnmount} from 'vue'
 import {parentRoute,parentNext} from './parentRoutes.js'
 import ParentLearning from './ParentLearning.vue'
@@ -14,13 +15,12 @@ const tabs=[['overview','概览'],['report','学习报告'],['messages','消息'
 let alive=true,accountVersion=0,badgeVersion=0,childVersion=0,timer
 function navigate(path,replace=false){const r=parentRoute(path);if(r.url===route.value.url)return;history[replace?'replaceState':'pushState']({parent:true},'',r.url);route.value=r;document.title=r.title+' · ChemAI 家长空间';error.value='';if(!['messages','bindings','login','register'].includes(r.page)&&r.query.has('child_id'))selected.value=Number(r.query.get('child_id'));window.scrollTo(0,0)}
 function changeChild(value){selected.value=Number(value);navigate('/parent/'+(route.value.page==='report'?'report':'overview')+'?child_id='+selected.value)}
-async function api(path,options={}){const original=token.value,v=accountVersion,body=options.body
- const response=await fetch('/api'+path,{...options,body:body&&typeof body==='object'&&!(body instanceof URLSearchParams)?JSON.stringify(body):body,headers:{...(original?{Authorization:'Bearer '+original}:{}),...(body&&!(body instanceof URLSearchParams)?{'Content-Type':'application/json'}:{}),...options.headers}})
- if(response.headers.get('X-Parent-Demo')==='fixture')demo.value=true
- const result=options.responseType==='stream'&&response.ok?response.body:response.status===204?null:await response.json().catch(()=>null)
- if(!alive||v!==accountVersion||original!==token.value)throw Error('账号已变化，请重新打开页面')
- if(!response.ok){if(response.status===401){++accountVersion;token.value='';user.value=null;children.value=[];selected.value=null;unread.value=null;sessionStorage.removeItem('chemai_token')}
- throw Object.assign(Error(typeof result?.detail==='string'?result.detail:response.status===422?'请检查账号、密码或邀请码格式':'请求失败，请重试'),{status:response.status})}return result}
+const api=createApiClient({fetch,getSession:()=>({token:token.value,version:accountVersion}),
+ isCurrent:s=>alive&&s.version===accountVersion&&s.token===token.value,
+ onResponse:response=>{if(response.headers.get('X-Parent-Demo')==='fixture')demo.value=true},
+ onUnauthorized:()=>{++accountVersion;token.value='';user.value=null;children.value=[];selected.value=null;unread.value=null;sessionStorage.removeItem('chemai_token')},
+ errorMessage:(path,status,detail)=>typeof detail==='string'?detail:status===422?'请检查账号、密码或邀请码格式':'请求失败，请重试'
+})
 async function badges(){if(user.value?.role!=='parent'||document.visibilityState==='hidden')return;const v=++badgeVersion
  try{const data=await api('/parent/notifications/unread-count');if(alive&&v===badgeVersion){unread.value=data.global_unread;badgeError.value=false}}catch{if(alive&&v===badgeVersion)badgeError.value=true}}
 async function loadChildren(){const v=++childVersion;const data=await api('/parent/children');if(!alive||v!==childVersion)return;children.value=data.items

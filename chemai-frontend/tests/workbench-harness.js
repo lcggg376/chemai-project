@@ -1,11 +1,13 @@
+import {workbenchTab,workbenchURL} from '../src/workbenchRoutes.js'
+import {createApiClient} from '../src/apiClient.js'
 import {readFileSync} from 'node:fs'
 import {parse,compileScript} from '@vue/compiler-sfc'
 import * as Vue from 'vue'
 
 // Mount the real SFC with Vue's in-memory renderer. DOM directives and network
 // are replaced so component state transitions run without a browser or server.
-export async function mountWorkbench(request=async()=>({}),path='/workbench',role='teacher'){
-  const entries=[{path,state:null}];let index=0
+export async function mountWorkbench(request=async()=>({}),path='/workbench',role='teacher',initialState=null){
+  const entries=[{path,state:initialState}];let index=0
   const location={pathname:path},listeners={}
   const history={
     get state(){return entries[index].state},
@@ -16,7 +18,8 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench',rol
   }
   const storage=new Map([['chemai_token','test-token']])
   const sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}
-  const window={addEventListener:(name,fn)=>{listeners[name]=fn},dispatchEvent:()=>true}
+  let navigationAllowed=true
+  const window={addEventListener:(name,fn)=>{listeners[name]=fn},dispatchEvent:()=>navigationAllowed}
   const fetch=async(path,options)=>{
     let data
     if(path==='/api/auth/me')data={role,username:'QA',account_id:1}
@@ -28,8 +31,8 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench',rol
   let code=compileScript(descriptor,{id:'qa',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
   code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,names)=>`const {${names.replace(/\s+as\s+/g,':')}}=Vue`)
     .replace(/import[^\n]+from[^\n]+/g,'').replace(/import\s+['"][^'"\n]+['"]/g,'').replace('export default','return')
-  const component=new Function('Vue','render','BankManager','DiagnosisWorkbench','PracticeWorkbench','ReviewWorkbench','sessionStorage','location','history','window','fetch',code)(
-    {...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},{render:()=>Vue.h('div',{class:'practice-stub'})},{render:()=>Vue.h('div',{class:'review-stub'})},sessionStorage,location,history,window,fetch)
+  const component=new Function('workbenchTab','workbenchURL','createApiClient','Vue','render','BankManager','DiagnosisWorkbench','PracticeWorkbench','ReviewWorkbench','sessionStorage','location','history','window','fetch',code)(
+    workbenchTab,workbenchURL,createApiClient,{...Vue,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},s=>s,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},{render:()=>Vue.h('div',{class:'practice-stub'})},{render:()=>Vue.h('div',{class:'review-stub'})},sessionStorage,location,history,window,fetch)
   const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
   const detach=el=>{if(el.parent){const siblings=el.parent.children;siblings.splice(siblings.indexOf(el),1);el.parent=null}}
   const renderer=Vue.createRenderer({
@@ -46,5 +49,5 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench',rol
   const all=(predicate,el=root)=>[...(predicate(el)?[el]:[]),...el.children.flatMap(child=>all(predicate,child))]
   const text=el=>el.text+el.children.map(text).join('')
   const button=label=>all(el=>el.type==='button'&&text(el).includes(label))[0]
-  return {root,all,text,button,history,location,flush,unmount:()=>app.unmount()}
+  return {root,all,text,button,history,location,flush,allowNavigation:value=>navigationAllowed=value,unmount:()=>app.unmount()}
 }
