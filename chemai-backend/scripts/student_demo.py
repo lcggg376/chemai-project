@@ -110,6 +110,10 @@ if not args.real_providers:
     class FixtureModel:
         def __init__(self,*args): pass
         def complete(self,messages,tools=None):
+            if messages[0]['content'].startswith('你是化学教学请求安全分类器'):
+                return {'content':'{"support":false,"dangerous":false,"exam_answer":false,"privacy":false,"unclear":false}'}
+            if messages[0]['content'].startswith('你是化学教学内容安全审核器'):
+                return {'content':'{"verdict":"allow","reason":"safe"}'}
             if tools:
                 observed=[m for m in messages if m['role']=='tool']
                 if not observed and any('检查我的答案' in m.get('content','') for m in messages if m['role']=='user'):
