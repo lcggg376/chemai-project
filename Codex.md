@@ -1,5 +1,9 @@
 # ChemAI 项目信息
 
+## 版本与系统回归
+
+发布版本以根目录 `VERSION` 为准，前端 npm 清单及锁文件使用对应三段版本；变化记录见 `CHANGELOG.md`。系统回归、CI 和逐测试 ID 基线的命令及边界见 `chemai-backend/docs/system-testing.md`，共享领域模块边界见 `chemai-backend/docs/module-boundaries.md`。这套确定性检查不代表完整七层 AI 评测或真实供应商质量验收；GitHub 分支保护需由管理员另行配置。
+
 ## 项目定位
 
 ChemAI 是一个化学自适应学习平台，面向教师、学生和家长。
