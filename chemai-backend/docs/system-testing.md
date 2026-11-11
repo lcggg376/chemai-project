@@ -35,6 +35,6 @@ python scripts/check_regression.py qa-artifacts/ci/pytest.xml --output qa-artifa
 
 `.github/workflows/system-regression.yml` 在 PR、master/main 推送或手动触发时运行 Windows/Python 3.12/Node 24 环境：安装与依赖一致性、前端测试/构建、后端全量（弃用警告视为错误）、逐 ID 基线、本地配置检查，并始终归档 JUnit/门禁结果。CI 不需要真实模型密钥，不访问业务库，也不运行生产迁移。
 
-配置文件已提供，只有提交并推送到 GitHub 后才会实际执行。要在平台层阻止绕过合并，仓库管理员还需在分支保护/ruleset 中将该工作流的 `regression` 检查设为 required；新增 YAML 本身不会开启分支保护。本轮不自动推送或更改仓库设置。
+工作流在提交并推送到 GitHub 后按上述触发条件执行。要在平台层阻止绕过合并，仓库管理员还需在分支保护/ruleset 中将该工作流的 `regression` 检查设为 required；新增或推送 YAML 本身不会开启分支保护，也不会更改仓库设置。
 
 上游兼容问题：[Starlette #3497](https://github.com/Kludex/starlette/issues/3497)。

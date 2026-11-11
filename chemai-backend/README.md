@@ -38,6 +38,8 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
+确定性发布检查还包括业务 API 认证覆盖、弃用警告检查、前端测试与构建，以及逐测试 ID 基线比较；从项目根目录运行的完整命令见[系统回归与 CI](docs/system-testing.md)。题目契约、审核、学生历史授权回查和 SSE 游标校验的当前路径见[共享模块边界](docs/module-boundaries.md)。
+
 默认数据库为 `chemai-backend/data/chemai.db`，与启动目录无关，可用环境变量 `DATABASE_URL` 覆盖，例如 `sqlite:///G:/data/chemai.db`。相对数据库路径相对于后端目录解析。应用启动不会自动创建表，不写入演示账号。每次连接启用外键、WAL 和 5 秒锁等待；显式事务保证失败时回滚，包括初始迁移遇到旧表冲突时。已有数据库先备份，不能用初始迁移覆盖未知旧结构。
 
 修改模型后，先生成并审查迁移，再升级：
