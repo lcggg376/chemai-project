@@ -1,3 +1,7 @@
 -r requirements.txt
 pytest==8.4.2
 httpx==0.28.1
+# FastAPI 0.115.x requires Starlette <0.47, whose TestClient uses an alias
+# deprecated in AnyIO 4.15. Remove this test-environment pin with that upgrade.
+# https://github.com/Kludex/starlette/issues/3497
+anyio==4.14.1
