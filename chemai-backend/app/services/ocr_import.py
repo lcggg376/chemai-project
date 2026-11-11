@@ -5,7 +5,8 @@ from sqlalchemy import select
 from ..auth import owned_banks
 from ..models import ExamBank
 from ..ocr_models import OCRQuestionDraft, OCRImportReceipt, OCRPage
-from ..workbench import QuestionData, run_audit
+from ..question_contracts import QuestionData
+from .question_authoring import run_audit
 from .ocr_common import transaction, digest, batch_guard, version, audit
 from .ocr_grading import checked_question
 

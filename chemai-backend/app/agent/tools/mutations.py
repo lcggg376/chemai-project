@@ -6,7 +6,8 @@ from sqlalchemy import select
 from ...models import ExamBank, ExamBankQuestion, ExamBankShare, Question
 from ...auth import owned_banks
 from ...banks import bank_for_write, add_members, delete_bank_folder
-from ...workbench import SaveData, assign, run_audit
+from ...question_contracts import SaveData
+from ...services.question_authoring import assign, run_audit
 from ...database import utcnow
 from ...services.diagnosis import write_transaction
 from ..tool_models import ToolAction, ToolRun

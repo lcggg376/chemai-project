@@ -274,7 +274,7 @@ def cancel(run_id: PositiveID, db: DB, user: User):
 def stream(run_id: PositiveID, request: Request, db: DB, user: User,
         after: Annotated[int, Query(ge=0, le=2**31-1)] = 0):
     run_guard(db, user, run_id)
-    from .student_learning_api import event_cursor
+    from .services.event_stream import event_cursor
     after = event_cursor(request, after)
     factory = request.app.state.session_factory
     token = request.headers['authorization'].split()[1]

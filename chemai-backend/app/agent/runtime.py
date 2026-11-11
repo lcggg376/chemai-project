@@ -35,7 +35,7 @@ def execute(factory, ident, token, stopped=lambda: False):
             run = db.get(StudentRun, ident)
             if not run or not live(db, run, token):
                 raise InterruptedError()
-            from ..student_learning_api import visible_run_source
+            from ..services.student_visibility import visible_run_source
             from fastapi import HTTPException
             try:
                 principal = context.principal(db, run.account_id)
@@ -80,7 +80,7 @@ def execute(factory, ident, token, stopped=lambda: False):
                 .order_by(StudentMessage.message_id.desc()).limit(20)))
             # A prior answer can depend on a source that is no longer visible.
             # Never feed it back to a model merely because its conversation is owned.
-            from ..student_learning_api import visible_run_source, legacy_unsafe_text
+            from ..services.student_visibility import visible_run_source, legacy_unsafe_text
             source_visibility = {}
             for message in history:
                 if message.role == 'assistant' and message.run_id not in source_visibility:
@@ -238,7 +238,7 @@ def execute(factory, ident, token, stopped=lambda: False):
                         run = db.get(StudentRun, ident)
                         if stopped() or not live(db, run, token):
                             raise InterruptedError()
-                        from ..student_learning_api import visible_run_source, visible_tool
+                        from ..services.student_visibility import visible_run_source, visible_tool
                         user = context.principal(db, run.account_id)
                         if not visible_run_source(db, user, run) or (result.get('status') == 'ok' and
                                 visible_tool(db, user, name, result).get('status') == 'forbidden'):

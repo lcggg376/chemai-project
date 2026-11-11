@@ -21,7 +21,8 @@ from ..models import (Account, Student, Teacher, TeacherClassSubject, Question, 
                       ExamRecord, ExamPaper, ExamPaperQuestion, Diagnosis, WrongBook, ReviewPlan)
 from ..practice_models import (PracticeAssignment, PracticeRecipient, PracticeSession, PracticeItem,
     PracticeAnswer, PracticeJob, PracticeReviewEvent, PracticeWrongContribution, KnowledgeMastery)
-from ..workbench import QuestionData, run_audit
+from ..question_contracts import QuestionData
+from .question_authoring import run_audit
 
 LEVELS = ['easy', 'medium', 'hard']
 TYPES = ['choice', 'fill_blank', 'calculation', 'experiment']

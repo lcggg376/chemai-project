@@ -308,7 +308,7 @@ def test_lookup_observation_rechecks_question_source(client, engine, seeded, mon
     from test_practice import start, seed_choices, run_jobs, get_session
     from app.services import adaptive_practice as practice
     from app.agent.contracts import QuestionQuery
-    from app.student_learning_api import visible_tool
+    from app.services.student_visibility import visible_tool
     monkeypatch.setattr(practice, 'call_model', lambda *a: (_ for _ in ()).throw(practice.MissingModel()))
     seed_choices(engine, seeded)
     obj = start(client, seeded, count=1)

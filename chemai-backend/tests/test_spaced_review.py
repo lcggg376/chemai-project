@@ -12,7 +12,7 @@ from app.practice_models import PracticeItem, PracticeAnswer, PracticeSession
 from app.review_models import ReviewEvent, ReinforcementLink
 from app.services import spaced_review as review, adaptive_practice as practice
 from app.services.wrong_question_training import validate_variant
-from app.workbench import QuestionData
+from app.question_contracts import QuestionData
 from test_practice import client, seeded, settings, seed_choices, start, run_jobs, get_session, submit
 from test_auth import login
 from conftest import migration_config

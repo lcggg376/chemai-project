@@ -8,7 +8,8 @@ from ..models import (Question, ExamBank, ExamPaper, ExamPaperQuestion, Student,
                       StudentAnswer, DiagnosisJob)
 from ..ocr_models import (OCRBatch, OCRPage, OCRSheet, OCRSheetPage, OCRAnswerDraft, OCRPaperConfiguration,
                           OCRPublication, OCRJob)
-from ..workbench import QuestionData, run_audit
+from ..question_contracts import QuestionData
+from .question_authoring import run_audit
 from ..banks import add_members, owned_questions
 from ..database import utcnow
 from . import diagnosis

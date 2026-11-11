@@ -2,65 +2,22 @@
 import json
 import os
 import time
-from typing import Annotated, Literal
+from typing import Literal
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Response, Request
 from jose import jwt, JWTError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import ValidationError
 from sqlalchemy import select, func, update as sql_update
 
 from .api import DB, BankUser, PositiveID, Offset, Limit, find, paginate, delete_resource
 from .auth import owned_banks
-from .audit import audit_question
+from .question_contracts import QuestionData, SaveData, GenerateData
+from .services.question_authoring import run_audit, assign
 from .models import Question, ExamBank, ExamBankQuestion, Difficulty, QuestionType
 from .banks import owned_questions, filter_questions, add_members, write_transaction
 
 router = APIRouter(prefix="/api/workbench", tags=["出题工作台"])
-Text = Annotated[str, Field(min_length=1, max_length=20000)]
-Tag = Annotated[str, Field(min_length=1, max_length=100)]
-
-
-def run_audit(content, analysis):
-    try:
-        return audit_question(content, analysis)
-    except Exception:
-        # Never persist or return an approved draft when auditing itself failed.
-        raise HTTPException(503, "审核服务暂时不可用，请稍后重新审核") from None
-
-
-class QuestionData(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    content: Text
-    question_type: QuestionType = QuestionType.CHOICE
-    options: list[Annotated[str, Field(min_length=1, max_length=3000)]] | None = None
-    answer: Text
-    analysis: str = Field(default="", max_length=20000)
-    difficulty: Difficulty = Difficulty.MEDIUM
-    knowledge_points: list[Tag] = Field(min_length=1, max_length=20)
-
-    @model_validator(mode="after")
-    def validate_choice(self):
-        self.knowledge_points = list(dict.fromkeys(self.knowledge_points))
-        if self.question_type == QuestionType.CHOICE:
-            if not self.options or len(self.options) != 4 or self.answer not in "ABCD" or len(self.answer) != 1:
-                raise ValueError("单选题须有四个选项，答案为 A/B/C/D")
-        elif self.options:
-            raise ValueError("非选择题不应包含选项")
-        return self
-
-
-class SaveData(QuestionData):
-    bank_id: int = Field(gt=0, le=2**63 - 1)
-    confirm_review: bool = False
-    draft_token: str | None = Field(default=None, max_length=4096)
-
-
-class GenerateData(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    knowledge_points: list[Tag] = Field(min_length=1, max_length=20)
-    difficulty: Literal["easy", "medium", "hard"] = "medium"
-    question_type: QuestionType = QuestionType.CHOICE
 
 
 def info(q):
@@ -93,15 +50,6 @@ def audit(data: QuestionData, principal: BankUser):
     return run_audit(data.content, data.analysis)
 
 
-def assign(question, data):
-    for key, value in data.model_dump(exclude={"bank_id", "confirm_review", "draft_token"}).items():
-        if key == "options" and value:
-            value = [{"label": label, "text": text} for label, text in zip("ABCD", value)]
-        setattr(question, key, value)
-    report = run_audit(data.content, data.analysis)
-    if report["overall"] == "blocked" or (report["overall"] == "warning" and not data.confirm_review):
-        raise HTTPException(409, {"message": "请修改被拦截内容" if report["overall"] == "blocked" else "请完成人工复核并确认", "audit_report": report})
-    question.audit_report, question.audit_status = report, report["overall"]
 
 
 @router.post("/questions", status_code=201)
