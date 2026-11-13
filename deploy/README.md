@@ -62,7 +62,7 @@ docker compose --env-file .env.production up -d
 
 `docker compose down` 保留命名卷；**不要使用 `down -v`，它会删除卷。** 回滚应在停服后恢复迁移前的一致数据与匹配镜像，不通过盲目降级数据库代替备份恢复。
 
-## 每日完整备份（Linux 服务器）
+## 每周完整备份（Linux 服务器）
 
 `deploy/backup.py` 使用宿主机 Python 3.10+ 和 Docker CLI，从当前 Compose app 容器识别命名数据卷。默认布局要求库文件为卷内 `chemai.db`。脚本短暂停止原本运行的容器，检查数据库，归档整个卷（含 WAL、OCR/照片等私有文件）、`.env.production`、Compose、Dockerfile、提交/镜像标识，以及存在时的 ChemAI Nginx 站点配置。普通异常或处理到的终止信号会尝试重启原容器；原本停止的容器保持停止。突然断电或强杀无法保证清理执行，需检查容器是否恢复。
 
@@ -86,7 +86,7 @@ systemctl start chemai-backup.service
 systemctl status chemai-backup.service --no-pager
 ```
 
-服务成功后启用每天北京时间03:30的任务；`Persistent=true` 会补跑关机期间错过的任务，因此补跑时也可能短暂停服：
+服务成功后启用每周日北京时间03:30的任务；`Persistent=true` 会补跑关机期间错过的任务，因此补跑时也可能短暂停服：
 
 ```sh
 systemctl enable --now chemai-backup.timer

@@ -1,8 +1,8 @@
 [Unit]
-Description=Daily ChemAI backup at 03:30 Beijing time
+Description=Weekly ChemAI backup on Sunday at 03:30 Beijing time
 
 [Timer]
-OnCalendar=*-*-* 03:30:00 Asia/Shanghai
+OnCalendar=Sun *-*-* 03:30:00 Asia/Shanghai
 Persistent=true
 Unit=chemai-backup.service
 
