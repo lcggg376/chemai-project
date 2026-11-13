@@ -108,8 +108,24 @@ class BaiduOCR:
     def normalize(raw, size):
         if not isinstance(raw.get('results'), list):
             raise ProviderError('baidu_invalid_response')
+        merged = raw.get('words_result')
+        if merged is not None and not isinstance(merged, list):
+            raise ProviderError('baidu_invalid_response')
+        blocks = raw['results']
+        if merged:
+            if len(merged) > 2000:
+                raise ProviderError('baidu_response_too_large')
+            blocks = []
+            for line in merged:
+                if not isinstance(line, dict) or not isinstance(line.get('words'), str):
+                    raise ProviderError('baidu_invalid_response')
+                # This is the provider's ordered text/formula fusion. Appending
+                # formula_result separately would duplicate/reorder formulas.
+                # Plain-text confidence does not certify merged formula content.
+                blocks.append({'words_type': 'mixed', 'words': {
+                    'word': line['words'], 'words_location': line.get('location')}})
         lines = []
-        for block in raw['results'][:2000]:
+        for block in blocks[:2000]:
             words = block.get('words', [])
             # doc_analysis examples return a single object here; some responses
             # use the array described by the API's parameter table.

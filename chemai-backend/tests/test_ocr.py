@@ -183,6 +183,40 @@ def test_baidu_normalization_documented_word_objects():
     assert result['raw'] == raw and result['log_id'] == '7'
 
 
+def test_baidu_normalization_uses_formula_merged_lines():
+    location = {'left': 10, 'top': 20, 'width': 100, 'height': 30}
+    fraction = r'K_a = \frac{10^{-2.89} \times 10^{-2.89}}{0.028}'
+    reaction = r'2HClO \xrightarrow{光照} 2H^{+} + 2Cl^{-} + O_2\uparrow'
+    raw = {'results': [{'words': {'word': 'Ka=0.028',
+        'line_probability': {'average': .99}}}],
+        'formula_result': [{'form_words': fraction}, {'form_words': reaction}],
+        'words_result': [{'words': '(3) ' + fraction, 'location': location},
+                         {'words': '(5) ' + reaction, 'location': location}]}
+    result = providers.BaiduOCR.normalize(raw, [200, 300])
+    assert result['text'] == '(3) ' + fraction + '\n(5) ' + reaction
+    assert len(result['lines']) == 2 and result['lines'][0]['location'] == location
+    # A plain-text confidence must not certify a different merged formula.
+    assert all(line['confidence'] is None for line in result['lines'])
+    assert result['needs_review'] and result['raw'] == raw
+
+
+@pytest.mark.parametrize('merged', [None, []])
+def test_baidu_normalization_without_merged_lines_keeps_plain_text(merged):
+    raw = {'results': [{'words': {'word': 'NaClO'}}], 'words_result': merged}
+    assert providers.BaiduOCR.normalize(raw, [200, 300])['text'] == 'NaClO'
+
+
+@pytest.mark.parametrize('merged', ['not-an-array', {}, [None], [{'words': 12}]])
+def test_baidu_normalization_rejects_malformed_merged_lines(merged):
+    with pytest.raises(providers.ProviderError, match='baidu_invalid_response'):
+        providers.BaiduOCR.normalize({'results': [], 'words_result': merged}, [200, 300])
+
+
+def test_baidu_normalization_merged_line_limit():
+    with pytest.raises(providers.ProviderError, match='baidu_response_too_large'):
+        providers.BaiduOCR.normalize({'results': [], 'words_result': [{'words': 'x'}] * 2001}, [200, 300])
+
+
 def test_publication_atomic_idempotent_and_time(client, engine, seeded):
     from app.services.exam_evidence import times
     from app.services.learning_analytics import last_activity
