@@ -62,6 +62,47 @@ docker compose --env-file .env.production up -d
 
 `docker compose down` 保留命名卷；**不要使用 `down -v`，它会删除卷。** 回滚应在停服后恢复迁移前的一致数据与匹配镜像，不通过盲目降级数据库代替备份恢复。
 
+## 每日完整备份（Linux 服务器）
+
+`deploy/backup.py` 使用宿主机 Python 3.10+ 和 Docker CLI，从当前 Compose app 容器识别命名数据卷。默认布局要求库文件为卷内 `chemai.db`。脚本短暂停止原本运行的容器，检查数据库，归档整个卷（含 WAL、OCR/照片等私有文件）、`.env.production`、Compose、Dockerfile、提交/镜像标识，以及存在时的 ChemAI Nginx 站点配置。普通异常或处理到的终止信号会尝试重启原容器；原本停止的容器保持停止。突然断电或强杀无法保证清理执行，需检查容器是否恢复。
+
+应用恢复健康后，脚本校验 gzip 完整性，并在临时目录仅恢复数据库及 WAL 进行 `PRAGMA quick_check`，检查通过才将 `.partial` 改为正式归档。没有执行生产库覆盖恢复。锁避免两个备份脚本并发运行；部署升级、人工维护和恢复操作不要与备份同时进行。
+
+安装前确认项目位于 `/opt/chemai-project`，磁盘空间足够，并在维护时段进行第一次运行；运行过程中网站会短暂不可用。以 root 执行：
+
+```sh
+cd /opt/chemai-project
+python3 deploy/backup.py
+```
+
+出现 `Verified backup: /root/chemai-backups/current/chemai-auto-...tar.gz` 后，检查应用已恢复 healthy，再安装并先手动测试 systemd 服务：
+
+```sh
+install -m 644 deploy/chemai-backup.service /etc/systemd/system/chemai-backup.service
+install -m 644 deploy/chemai-backup.timer /etc/systemd/system/chemai-backup.timer
+systemd-analyze verify /etc/systemd/system/chemai-backup.service /etc/systemd/system/chemai-backup.timer
+systemctl daemon-reload
+systemctl start chemai-backup.service
+systemctl status chemai-backup.service --no-pager
+```
+
+服务成功后启用每天北京时间03:30的任务；`Persistent=true` 会补跑关机期间错过的任务，因此补跑时也可能短暂停服：
+
+```sh
+systemctl enable --now chemai-backup.timer
+systemctl list-timers --all chemai-backup.timer --no-pager
+```
+
+归档含账号数据、照片和真实 API/JWT 配置，目录为0700、归档为0600，仅供管理员使用。默认不自动删除旧归档或旧部署手动备份；定期监测容量，将验证后的归档另外存至可信设备/异机存储，再按需要清理。**同一服务器上的备份不能抵御整机或磁盘丢失。** TLS私钥、Git部署私钥和系统其他站点未包含在内；源代码按归档的提交标识从私有Git仓库取得，TLS证书按既有Certbot配置重新签发。
+
+恢复时先在隔离位置检查归档、选择匹配的代码/镜像版本，再停止应用、备份现状并恢复数据和配置，保持数据目录UID/GID 10001；不要向运行中的数据卷直接解压。若备份失败，先检查 `docker compose --env-file .env.production ps` 和 `journalctl -u chemai-backup.service -n 40 --no-pager`，必要时 `docker start chemai-project-app-1` 恢复运行。日志不应打印环境文件内容。
+
+本地隔离检查（不访问业务库、不调用Docker）：
+
+```powershell
+python -W error::ResourceWarning -m unittest discover -s scripts/tests -p test_backup.py -v
+```
+
 ## 验证范围
 
 配置文件准备完成不等于已上线。实际镜像构建、Linux 运行、持久化重启与真实模型/OCR 仍需在有 Docker 的部署主机验收；不读取本机业务库或复制真实 `.env` 到镜像。已有系统测试入口见[系统回归与 CI](../chemai-backend/docs/system-testing.md)。
