@@ -111,6 +111,10 @@ class BaiduOCR:
         lines = []
         for block in raw['results'][:2000]:
             words = block.get('words', [])
+            # doc_analysis examples return a single object here; some responses
+            # use the array described by the API's parameter table.
+            if isinstance(words, dict):
+                words = [words]
             if not isinstance(words, list):
                 raise ProviderError('baidu_invalid_response')
             for word in words[:2000]:

@@ -166,6 +166,23 @@ def test_baidu_normalization_missing_confidence():
     assert result['lines'][1]['confidence'] == .9 and result['text'] == 'H_2O\nA'
 
 
+def test_baidu_normalization_documented_word_objects():
+    # Official doc_analysis response example uses an object for each block's
+    # words, although the parameter table also documents an array.
+    location = {'left': 10, 'top': 20, 'width': 100, 'height': 30}
+    raw = {'log_id': 7, 'img_direction': 1, 'results': [
+        {'words_type': 'print', 'words': {'word': '1', 'words_location': location,
+            'line_probability': [{'average': .95}]}},
+        {'words_type': 'handwriting', 'words': {'word': 'NaClO'}},
+    ]}
+    result = providers.BaiduOCR.normalize(raw, [200, 300])
+    assert result['text'] == '1\nNaClO'
+    assert result['lines'][0] == {'text': '1', 'location': location, 'confidence': .95, 'type': 'print'}
+    assert result['lines'][1]['confidence'] is None
+    assert result['needs_review'] and result['direction'] == 1
+    assert result['raw'] == raw and result['log_id'] == '7'
+
+
 def test_publication_atomic_idempotent_and_time(client, engine, seeded):
     from app.services.exam_evidence import times
     from app.services.learning_analytics import last_activity
