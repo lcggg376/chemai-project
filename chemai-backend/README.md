@@ -6,6 +6,8 @@ FastAPI 后端，使用 Python 3.12、SQLAlchemy 2.x、SQLite 与 Alembic。
 
 教师出题工作台已实现，入口 `/workbench`。从根目录执行 `./start-workbench.ps1` 可构建并启动（默认 8001 端口）。完整启动、AI 服务配置、API 行为及审核边界见 `../chemai-frontend/README.md`。工作台 API 位于 `/api/workbench`，沿用本节描述的教师 JWT 和题库归属权限。
 
+教师基础聊天入口为 `/teacher/chat`，API 为 `/api/teacher/chat`，支持化学及日常问答、连续追问、本人持久会话、停止与失败重试。聊天不调用题库、学情、OCR或发布工具；配置、接口及0015迁移/回滚说明见[教师聊天说明](docs/teacher-chat.md)。
+
 在本目录下使用 PowerShell 执行：
 
 ```powershell
@@ -51,7 +53,7 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-`downgrade base` 会删除业务表，只用于一次性测试库。实际回退应停止服务并恢复迁移前备份。当前 head 为 `0002`，原始 `0001` 保持不变。
+`downgrade base` 会删除业务表，只用于一次性测试库。实际回退应停止服务并恢复迁移前备份。当前 head 为 `0015`，原始 `0001` 保持不变；0015仅新增教师聊天独立表，已有教师会话时拒绝有损降级。
 
 `0002` 为 students、exam_papers、exam_paper_questions 的六项唯一约束区分名称，解决 Alembic 对重名约束的比较不稳定；不改变唯一性列集合或题目业务字段。SQLite 迁移在专用连接中事务化重建三张表并恢复索引，提交前执行全库外键检查；应用连接仍默认开启外键。升级/回退和故障回滚由 `tests/test_migration_0002.py` 使用完整学习引用链验证。该迁移需要在线连接，不支持离线 SQL 生成。
 
