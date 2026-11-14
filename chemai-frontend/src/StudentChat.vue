@@ -1,7 +1,7 @@
 <script setup>
 import {ref,onMounted,onBeforeUnmount,watch,nextTick} from 'vue'
 import {dialogFocus as vDialogFocus} from './dialogFocus.js'
-import {render} from './formula.js'
+import {renderChat as render} from './formula.js'
 import {readStudentStream} from './studentStream.js'
 import StudentToolCard from './StudentToolCard.vue'
 const props=defineProps({api:Function,route:Object,learningContext:Object,embedded:Boolean}),emit=defineEmits(['navigate','close'])

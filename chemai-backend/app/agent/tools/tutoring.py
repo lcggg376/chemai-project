@@ -11,6 +11,7 @@ from .content_access import generate, persona
 from .common import digest
 from .management_access import teacher_student
 from .chemistry import normalize
+from ..teaching import stuck
 
 STEPS = {
     'ionic_equation': ('判断可拆物质', '写成离子形式', '去除旁观离子', '检查原子和电荷守恒'),
@@ -66,7 +67,7 @@ def chemistry_tutor(ctx, args):
     source = material(ctx, args)
     if not (args.query or args.problem or source.get('question')):
         return rendered('请先告诉我你想讨论的化学问题。', state='insufficient_evidence')
-    if mode == 'Student' and source.get('question') and not source['answer_open'] and not args.student_input:
+    if mode == 'Student' and source.get('question') and not source['answer_open'] and not args.student_input and not (getattr(ctx, 'teaching_context', None) or {}).get('messages'):
         question = first_question(ctx)
         return rendered(question, mode=mode, next_question=question,
                         waiting_for_student=True, source=source_view(source))
@@ -165,15 +166,26 @@ def step_by_step_solve(ctx, args):
     if row and row.data['result'].get('completed'):
         return row.data['result']
     step, revision = (row.step, row.revision) if row else (1, 0)
+    hint_level = row.data.get('hint_level', 0) if row else 0
     feedback, completed = '', False
     if row:
         if not args.student_input or args.student_input not in message.text:
             return row.data['result']
+        needs_help = stuck(message.text)
+        hint_level = min(3, hint_level + 1) if needs_help else hint_level
+        def step_text(r):
+            # The model cannot mark an explicit request for help as completion.
+            if needs_help:
+                r['advance'] = False
+                if not r['next_question']:
+                    r['next_question'] = '这一步的规则中，你想先弄懂哪一点？'
+            return normalize((r['feedback']+'\n' if r['feedback'] else '')+
+                ('这一轮辅导已完成自检。' if step == 4 and r['advance'] else r['next_question'] or '请说说你卡住的地方？'))
         response = generate(ctx, c.StepReply,
-            '检查学生在当前步骤的真实输入，仅反馈不代算；回答足以继续时advance=true，否则false。next_question只能是一个启发问题，不能给最终答案。',
-            {'material': value, 'step': step, 'title': STEPS[subject][step-1], 'student_input': args.student_input},
-            canonical_builder=lambda r: normalize((r['feedback']+'\n' if r['feedback'] else '')+
-                ('这一轮辅导已完成自检。' if step == 4 and r['advance'] else r['next_question'] or '这一轮辅导已完成自检。')))
+            '检查学生在当前步骤的真实输入，仅反馈不代算；回答足以继续时advance=true，否则false。next_question只能是一个启发问题，不能给最终答案。needs_help=true时不得推进；依据hint_level和previous_hint补充规则或更具体示范，不重复提问。',
+            {'material': value, 'step': step, 'title': STEPS[subject][step-1], 'student_input': message.text,
+             'needs_help': needs_help, 'hint_level': hint_level, 'previous_hint': row.data['result'].get('canonical_text', '')},
+            canonical_builder=step_text)
         feedback = response['feedback']
         completed = step == 4 and response['advance']
         step = min(4, step+1) if response['advance'] else step
@@ -197,7 +209,7 @@ def step_by_step_solve(ctx, args):
                 material_hash=hashed, subject=subject, last_message_id=message.message_id, data={})
             ctx.db.add(current)
         current.revision, current.step, current.last_message_id = revision+1, step, message.message_id
-        current.data = {'material': value, 'result': result}
+        current.data = {'material': value, 'result': result, 'hint_level': hint_level}
     return result
 
 

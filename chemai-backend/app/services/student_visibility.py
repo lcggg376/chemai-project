@@ -27,6 +27,26 @@ def visible_tool(db, user, name, result, *, legacy=False):
 
 
 def visible_run_source(db, user, run):
+    """Walk continuation provenance once per run, including historical ancestors."""
+    from ..student_models import StudentRun
+    pending, checked = [run], set()
+    while pending:
+        current = pending.pop()
+        if current.run_id in checked:
+            continue
+        checked.add(current.run_id)
+        if len(checked) > 1000 or not _visible_run_source(db, user, current):
+            return False
+        for ident in (current.result or {}).get('teaching_source_run_ids', []):
+            previous = db.get(StudentRun, ident)
+            if (not previous or previous.run_id >= current.run_id or previous.account_id != user.account_id
+                    or previous.conversation_id != current.conversation_id):
+                return False
+            pending.append(previous)
+    return True
+
+
+def _visible_run_source(db, user, run):
     """Recheck the actual sources before replaying generated assistant text."""
     from ..agent.context import resolve
     from ..student_models import StudentToolInvocation
