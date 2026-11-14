@@ -24,9 +24,9 @@ docker compose --env-file .env.production logs --tail=100 app
 
 Windows PowerShell 可用 `Copy-Item .env.production.example .env.production` 代替 `cp`。本地已提供空白 `.env.production` 时直接编辑即可。**`--env-file .env.production` 不可省略**：服务的 `env_file` 负责注入容器配置，命令行参数负责 Compose 中必填 JWT、端口和绑定地址的插值。
 
-容器先验证 JWT 配置，再执行 `alembic upgrade head`，成功后启动单个 Uvicorn 进程。新卷会建立数据库；迁移失败不会启动应用。当前迁移 head 为 `0014`，不自动创建演示学校或账号。保持一个应用实例和一个 worker，不能直接横向扩展共享 SQLite、进程内预算与后台调度器。
+容器先验证 JWT 配置，再执行 `alembic upgrade head`，成功后启动单个 Uvicorn 进程。新卷会建立数据库；迁移失败不会启动应用。当前迁移 head 为 `0015`，仅新增教师聊天独立表，不自动创建演示学校或账号。保持一个应用实例和一个 worker，不能直接横向扩展共享 SQLite、进程内预算与后台调度器。
 
-访问：教师 `http://localhost:8000/workbench`，学生 `/student/login`，家长 `/parent/login`；根路径 `/` 返回 API 状态。健康检查检测应用 HTTP 存活，不验证外部模型/OCR 的可用性。
+访问：教师 `http://localhost:8000/workbench` 或 `/teacher/chat`，学生 `/student/login`，家长 `/parent/login`；根路径 `/` 返回 API 状态。健康检查检测应用 HTTP 存活，不验证外部模型/OCR 的可用性。
 
 初始化真实账号请使用交互式 CLI，密码由终端隐藏输入：
 
