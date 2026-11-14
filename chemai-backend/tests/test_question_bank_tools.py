@@ -3,6 +3,7 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from uuid import uuid4
+from alembic.script import ScriptDirectory
 import httpx
 import pytest
 from sqlalchemy import select, func, text
@@ -16,6 +17,7 @@ from app.models import Question, ExamBank, ExamBankQuestion, Account
 from test_auth import client, seeded, settings, login
 from test_workbench import draft
 from test_banks import new_bank, new_question, same_grade
+from conftest import migration_config
 
 
 @pytest.fixture(autouse=True)
@@ -417,7 +419,8 @@ def test_expired_run_revoked_credentials_and_schema_upgrade(client, engine, seed
     h = login(client); rid = run(client, h)
     with Session(engine) as db:
         assert db.execute(text('PRAGMA foreign_key_check')).all() == []
-        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == '0014'
+        expected_head = ScriptDirectory.from_config(migration_config(str(engine.url))).get_current_head()
+        assert db.execute(text('SELECT version_num FROM alembic_version')).scalar() == expected_head
         db.get(ToolRun, rid).expires_at = utcnow()-timedelta(seconds=1)
         db.commit()
     call(client, rid, 'list_banks', {}, h, expected=409)

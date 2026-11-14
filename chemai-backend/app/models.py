@@ -599,3 +599,5 @@ from .agent import management_models  # noqa: E402,F401
 from .agent import content_models  # noqa: E402,F401
 
 from .services import parent_events  # noqa: E402,F401
+
+from . import teacher_chat_models  # noqa: F401

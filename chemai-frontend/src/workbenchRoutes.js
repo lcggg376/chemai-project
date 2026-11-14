@@ -9,6 +9,7 @@ const routes=[
  {tab:'warnings',paths:['/warnings']},
  {tab:'ocr',paths:['/ocr-grading','/ocr','/ocr/grading']},
  {tab:'notifications',paths:['/notifications']},
+ {tab:'chat',paths:['/teacher/chat']},
 ]
 
 export function workbenchTab(input,state){

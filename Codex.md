@@ -97,3 +97,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## Agent Persona 与安全护栏
 
 `chemai-backend/app/agent/personas/` 定义 Student、Teacher、Tutor、Parent 人设，学生仅有高中专用风格；非高中或年级不明使用通用风格。`app/agent/guard.py` 提供请求级工具护栏、危险化学建议及考试代答和隐私保护；新生成内容完整审核后才通过 SSE 分段发布，旧历史仅进行有限本地风险过滤。权限、题源变化和教师确认继续使用既有业务边界。变更不新增数据库迁移，未连接正常业务库或真实模型；有限规则和模型审核不能保证任意自然语言绝对安全。配置、预算、历史及回滚说明见 `chemai-backend/docs/agent-personas-guards.md`，验收范围见 `openspec/changes/add-agent-personas-and-safety-guards/verification.md`。
+
+## 教师聊天 MVP
+
+新增教师 `/teacher/chat` 和 `/api/teacher/chat`，支持化学/教学/日常问答、多轮成功上下文、Markdown/KaTeX、本人持久会话、停止、失败重试和持久SSE。独立worker与0015兼容迁移，不调用教师业务工具。迁移仅用于隔离验收，未自动更新正常库或线上；说明见 `chemai-backend/docs/teacher-chat.md`，验收见 `openspec/changes/add-teacher-chat-mvp/verification.md`。
