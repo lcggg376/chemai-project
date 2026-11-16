@@ -16,4 +16,6 @@ test('untrusted HTML and links cannot execute',()=>{
 test('invalid formulas retain surrounding content without throwing',()=>{
   const html=render('before $\\unknowncommand$ after')
   assert.match(html,/before/);assert.match(html,/after/)
+  assert.match(html,/公式格式有误/)
+  assert.doesNotMatch(html,/<code|unknowncommand/)
 })

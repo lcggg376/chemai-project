@@ -16,12 +16,12 @@ async function api(path){
  return {items:[],total:0}
 }
 
-function edit(ui){const field=ui.all(e=>e.type==='textarea')[0];field.props['onUpdate:modelValue']('未保存的修正');field.props.onInput();return field}
+async function edit(ui){ui.button('编辑识别文字').props.onClick();await ui.flush();const field=ui.all(e=>e.type==='textarea')[0];field.props['onUpdate:modelValue']('未保存的修正');field.props.onInput();return field}
 
 test('cancelled history navigation restores batch/sheet after shell rollback and retains text',async()=>{
  const ui=await mountOCR(api,{search:'?batch=7&sheet=5'})
  try{
-  const field=edit(ui);ui.win.confirm=()=>false
+  const field=await edit(ui);ui.win.confirm=()=>false
   let prevented=false
   ui.location.pathname='/dashboard';ui.location.search='?class_id=1'
   ui.listeners['practice-navigation']({preventDefault(){prevented=true}})
@@ -36,7 +36,7 @@ test('cancelled history navigation restores batch/sheet after shell rollback and
 test('accepting discard permits navigation without restoring the OCR URL',async()=>{
  const ui=await mountOCR(api,{search:'?batch=7&sheet=5'})
  try{
-  edit(ui);ui.win.confirm=()=>true;let prevented=false
+  await edit(ui);ui.win.confirm=()=>true;let prevented=false
   ui.location.pathname='/dashboard';ui.location.search='?class_id=1'
   ui.listeners['practice-navigation']({preventDefault(){prevented=true}})
   await ui.flush()
@@ -46,7 +46,7 @@ test('accepting discard permits navigation without restoring the OCR URL',async(
 
 test('a queued cancelled-navigation restore cannot rewrite a route after unmount',async()=>{
  const ui=await mountOCR(api,{search:'?batch=7&sheet=5'})
- edit(ui);ui.win.confirm=()=>false
+ await edit(ui);ui.win.confirm=()=>false
  ui.listeners['practice-navigation']({preventDefault(){}})
  ui.unmount();ui.location.pathname='/diagnosis';ui.location.search=''
  await ui.flush()

@@ -7,7 +7,7 @@ import * as Vue from 'vue'
 async function mount(api,role='student'){
  const {descriptor}=parse(readFileSync(new URL('../src/DiagnosisWorkbench.vue',import.meta.url),'utf8'))
  let code=compileScript(descriptor,{id:'diagnosis-test',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
- code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','return')
+ code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','const QuestionVisuals={props:["content"],setup:p=>()=>p.content?Vue.h("span",{"data-visual":JSON.stringify(p.content)}):null};return')
  const component=new Function('Vue','render','vDialogFocus',code)({...Vue,vModelText:{beforeMount:(e,{value})=>e.props.value=value,beforeUpdate:(e,{value})=>e.props.value=value},vModelSelect:{}},s=>s,{})
  const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
  const detach=e=>{if(e.parent){const c=e.parent.children;c.splice(c.indexOf(e),1);e.parent=null}}
@@ -24,7 +24,9 @@ const fixture=(id=1,state='completed')=>({record_id:id,student_id:1,display_name
 const record=id=>({record_id:id,student_id:1,name:'化学考试',display_name:'学生'+id,attempt_number:id,completed_at:'2026-11-07'})
 
 test('student heatmap and recommendations have text equivalents and no teacher mutations',async()=>{
- const calls=[];const ui=await mount(async path=>{calls.push(path);if(path.includes('/records?'))return {items:[record(1)],total:1};return fixture()})
+ const visual={blocks:[{asset_id:'f'.repeat(32),slot:'content'}]}
+ const calls=[];const ui=await mount(async path=>{calls.push(path);if(path.includes('/records?'))return {items:[record(1)],total:1};const result=fixture();result.recommendations[0].visual_content=visual;return result})
+ assert.ok(ui.all(e=>e.props['data-visual']===JSON.stringify(visual)).length)
  try{const t=ui.text(ui.root);assert.match(t,/知识掌握热力图/);assert.match(t,/样本少/);assert.match(t,/合法练习题干/);assert.equal(ui.button('教师复核'),undefined);assert.equal(ui.button('诊断设置'),undefined);assert.ok(calls.every(p=>!p.includes('/classes')&&!p.includes('/barrier')))}finally{ui.unmount()}
 })
 

@@ -1,4 +1,5 @@
 <script setup>
+import QuestionVisuals from './QuestionVisuals.vue'
 import {ref,watch,onMounted,onBeforeUnmount,nextTick} from 'vue'
 import {render} from './formula.js'
 import PracticeWorkbench from './PracticeWorkbench.vue'
@@ -75,16 +76,16 @@ onBeforeUnmount(()=>{live=false;version++;clearInterval(timer);clearTimeout(refr
  <p v-if="summary.unavailable" class="muted">{{summary.unavailable}}道原题暂不可用，请联系教师处理；不计入可作答到期角标。</p>
  <PracticeWorkbench v-if="session" :key="session" :api="api" :user="user" :initial-session-id="session" embedded @close="close" @updated="changed" />
  <template v-else>
- <section v-if="studentPortal()&&mode==='wrong'&&expanded&&details&&!rows.some(r=>r.wrong_id===expanded)" class="review-card"><h2>保留你的错题定位</h2><div class="formula-text" v-html="render(details.question.content)"></div><p>{{details.is_mastered?'本题已移至已掌握历史 · '+(sources[details.mastery_source]||'已掌握'):'本题当前不在这一页，原筛选和分页已保留。'}}</p><button v-if="details.is_mastered" class="secondary" @click="masteredHistory">查看这道题的已掌握历史</button></section>
+ <section v-if="studentPortal()&&mode==='wrong'&&expanded&&details&&!rows.some(r=>r.wrong_id===expanded)" class="review-card"><h2>保留你的错题定位</h2><div class="formula-text" v-html="render(details.question.content)"></div><QuestionVisuals :content="details.question.visual_content" :api="api"/><p>{{details.is_mastered?'本题已移至已掌握历史 · '+(sources[details.mastery_source]||'已掌握'):'本题当前不在这一页，原筛选和分页已保留。'}}</p><button v-if="details.is_mastered" class="secondary" @click="masteredHistory">查看这道题的已掌握历史</button></section>
  <div class="review-toolbar"><template v-if="mode==='wrong'"><label>知识点<select v-model="kp"><option value="">全部知识点</option><option v-for="p in points" :key="p">{{p}}</option></select></label><label>掌握状态<select v-model="mastered"><option value="false">待巩固</option><option value="true">已掌握历史</option><option value="all">全部</option></select></label></template><button class="secondary" :disabled="busy" @click="act(load)">刷新</button></div>
  <p v-if="!rows.length&&!busy" class="review-card">{{mode==='review'?'当前没有到期复习，稍后再来。':'没有匹配的错题。'}} <button v-if="kp||mastered!=='false'" class="text-button" @click="kp='';mastered='false'">清除筛选</button></p>
  <article class="review-card" v-for="r in rows" :key="r.wrong_id">
   <div class="review-toolbar"><span class="knowledge-tag" v-for="tag in r.question.knowledge_points||[]" :key="tag">{{tag}}</span><span class="tag">{{r.is_mastered?(sources[r.mastery_source]||'已掌握'):'待巩固'}} · 错误{{r.error_count}}次</span></div>
-  <div class="formula-text" v-if="r.available" v-html="render(r.question.content)"></div><p v-else>原题不可用，请联系教师。</p>
+  <div class="formula-text" v-if="r.available" v-html="render(r.question.content)"></div><QuestionVisuals v-if="r.available" :content="r.question.visual_content" :api="api"/><p v-else>原题不可用，请联系教师。</p>
   <p class="muted small">{{r.is_mastered?'已结束本轮复习':'连续正确 '+r.consecutive_correct+' / 3 · 间隔档位 '+r.review_level+' / 4'}} · 下次：{{date(r.next_review_at)}}</p>
   <div class="review-toolbar"><button v-if="mode==='review'" class="primary" :disabled="busy||!r.available" @click="begin(r)">{{r.pending_session_id?'继续 / 查看待复核':'遮住答案重新作答'}}</button><button v-else class="secondary" :disabled="busy||!r.available" @click="expand(r)">{{expanded===r.wrong_id?'收起':'查看错题与解析'}}</button></div>
   <section v-if="expanded===r.wrong_id&&details" class="review-detail">
-   <p><strong>你的作答：</strong>{{details.response?.answer||'历史记录未提供作答内容'}}</p><p><strong>正确答案：</strong><span v-html="render(details.question.answer)"></span></p><div class="formula-text" v-html="render(details.question.analysis||'暂无解析')"></div>
+   <p><strong>你的作答：</strong><span v-html="render(details.response?.answer||'历史记录未提供作答内容')"></span></p><p><strong>正确答案：</strong><span v-html="render(details.question.answer)"></span></p><div class="formula-text" v-html="render(details.question.analysis||'暂无解析')"></div>
    <div class="review-toolbar"><button class="primary" :disabled="busy" @click="begin(details,true)">做3道变式题</button><button v-if="!r.is_mastered" class="secondary" :disabled="busy" @click="master(details)">标记已掌握</button></div>
    <p class="small muted">手动标记仅结束本轮复习，不修改正式成绩或历史错误次数。</p>
    <h3 v-if="details.trainings?.length">强化训练历史</h3><button v-for="t in details.trainings||[]" :key="t.session_id" class="text-button" @click="showSession(t.session_id)">训练 #{{t.session_id}} · {{date(t.created_at)}} · 查看 / 继续</button>

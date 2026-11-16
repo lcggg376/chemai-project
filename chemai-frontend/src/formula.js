@@ -21,7 +21,7 @@ function mathHtml(math) {
   try {
     return katex.renderToString(math.body, {displayMode:math.display,throwOnError:true,trust:false,strict:'ignore'})
   } catch {
-    return `<code class="math-fallback">${escape(math.body)}</code>`
+    return '<span class="math-unavailable" role="img" aria-label="公式格式有误，需修正">〔公式格式有误，请编辑修正〕</span>'
   }
 }
 
@@ -38,6 +38,28 @@ export function render(text) {
     else plain+=source[index++]
   }
   return html+escape(plain)
+}
+
+// Only wrap formula spans supported by saved OCR evidence. Arbitrary prose is
+// never scanned for chemistry or treated as HTML.
+export function ocrBlockText(block, formulas) {
+  let value=block.text
+  const complete=formulas.filter(f=>f.line_id===block.id&&f.status==='complete')
+  for(const formula of complete.sort((a,b)=>(b.text_range?.[0]??-1)-(a.text_range?.[0]??-1))) {
+    if(formula.text_range) {
+      const [start,end]=formula.text_range
+      if(value.slice(start,end).includes('$')) continue
+      value=value.slice(0,start)+'$'+formula.latex+'$'+value.slice(end)
+    } else if(!value.includes('$') && formula.source && value.split(formula.source).length===2) {
+      value=value.replace(formula.source,'$'+formula.latex+'$')
+    }
+  }
+  return value
+}
+export function renderOCR(text, document) {
+  if(!document || document.text_override!==null && document.text_override!==undefined ||
+     document.blocks.map(b=>b.text).join('\n')!==String(text||'')) return render(text)
+  return document.blocks.map(block=>render(ocrBlockText(block,document.formulas))).join('<br>')
 }
 
 const markdown=new MarkdownIt({html:false,linkify:false,typographer:false,breaks:true})

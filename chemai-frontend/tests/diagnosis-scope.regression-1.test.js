@@ -7,7 +7,7 @@ import * as Vue from 'vue'
 async function mount(api,role='student'){
  const {descriptor}=parse(readFileSync(new URL('../src/DiagnosisWorkbench.vue',import.meta.url),'utf8'))
  let code=compileScript(descriptor,{id:'diagnosis-test',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
- code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','return')
+ code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','const QuestionVisuals={render:()=>null};return')
  const component=new Function('Vue','render','vDialogFocus',code)({...Vue,vModelText:{beforeMount:(e,{value})=>e.props.value=value,beforeUpdate:(e,{value})=>e.props.value=value},vModelSelect:{}},s=>s,{})
  const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
  const detach=e=>{if(e.parent){const c=e.parent.children;c.splice(c.indexOf(e),1);e.parent=null}}
