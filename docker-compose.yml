@@ -1,6 +1,6 @@
 services:
   app:
-    image: chemai-project:0.2.0.0
+    image: chemai-project:0.3.0.0
     build:
       context: .
       dockerfile: Dockerfile
