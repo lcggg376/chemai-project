@@ -44,7 +44,9 @@ $env:LLM_MODEL = '你的模型名称'
 .\start-workbench.ps1
 ```
 
-后端读取 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`；由启动脚本将本地 `.env` 导入环境。直接运行 uvicorn 不会自动加载 `.env`。缺少配置返回 503，页面显示提示，手动出题仍可用。超时 45 秒；模型响应必须通过 Pydantic 校验。AI 结果仅是浏览器内存中的草稿，不写库；教师修改、审核并确认后才入库。服务器签发的限时草稿凭据用于标记 AI 来源，客户端不能直接指定来源或审核状态。
+后端读取 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`；由启动脚本将本地 `.env` 导入环境。直接运行默认应用的 uvicorn 也会读取后端 `.env`，已有非空进程环境变量优先。缺少配置返回 503，页面显示提示，手动出题仍可用。超时 45 秒；模型响应必须通过 Pydantic 校验。AI 结果仅是浏览器内存中的草稿，不写库；教师修改、审核并确认后才入库。服务器签发的限时草稿凭据用于标记 AI 来源，客户端不能直接指定来源或审核状态。
+
+AI 草稿生成后默认显示排版效果；点击“修改题目”，再编辑具体字段，修改时可实时查看公式效果。OCR 历史批次删除/撤销和框选操作见[工作台使用说明](../chemai-backend/docs/ocr-workbench-usability.md)，本地真实出题排查见[故障记录](../chemai-backend/docs/authoring-generation-fix.md)。
 
 ## 交付范围与审核边界
 

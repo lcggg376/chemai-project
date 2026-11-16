@@ -2,6 +2,8 @@
 
 化学公式恢复、原页框选结构图、图片选项/表格核对及历史批次离线重建，见 [化学OCR图文核对](ocr-content-fidelity.md)。
 
+历史批次删除/撤销、实时框选尺寸及公式编辑操作，见[工作台使用说明](ocr-workbench-usability.md)。
+
 教师入口为 `/ocr-grading`，`/ocr`、`/ocr/grading`兼容同一工作台。核心编排为 `app/services/ocr_pipeline.py`，业务API在 `/api/ocr`。仅已审核、有效且当前任教本校化学班级的上传教师可访问材料；学生、家长、其他教师和撤销任教者不能读取原件或结果。
 
 ## 教师操作
@@ -53,7 +55,7 @@ MINERU_TIMEOUT_SECONDS=300
 
 ## 状态、事务和学习链路
 
-UploadSession兼容七状态：UPLOADED→PREVIEWING→READY，随后IMPORTING→IMPORTED，或GRADING（完成由任务/结果表达），取消为DISCARDED。错误保存在具体任务，避免再添加文档中互相矛盾的ERROR终态。页面另显示真实汇总状态，不把OCR完成当作正式成绩已入库。
+UploadSession沿用状态：UPLOADED→PREVIEWING→READY，随后IMPORTING→IMPORTED，或GRADING（完成由任务/结果表达），取消为DISCARDED。历史批次逻辑删除标记为DELETED，隐藏普通读取并隔离后续任务；撤销删除不自动重跑任务。错误保存在具体任务，不添加ERROR终态。页面另显示真实汇总状态，不把OCR完成当作正式成绩已入库。
 
 OCRJob存SQLite，状态为pending/running/succeeded/failed/cancelled。生命周期工作器每5秒检查，租约、代次及输入指纹防止并发领取和旧结果覆盖，全进程总在途最多5个；空闲扫描不占写锁。PDFium在有界子进程逐页处理，OCR/模型调用在事务外，运行任务有租约心跳。重启只回收过期运行租约，失败手动重试；取消会隔离迟到结果并停止后续派发，不撤销已正式入库记录。
 
@@ -66,7 +68,10 @@ OCR证据按教师确认的实际 `taken_at` 进入成绩趋势、ZPD、最近�
 | 路径（`/api/ocr`下） | 操作 |
 | --- | --- |
 | `/capabilities`、`/batches`、`/batches/{id}` | 真实能力、上传、分页历史及批次详情 |
+| `DELETE /batches/{id}`、`POST /batches/{id}/restore` | 带当前revision删除或撤销删除；保留正式题目、插图及成绩 |
 | `/files/{id}/content`、`/pages/{id}/preview`、`/pages/{id}/evidence` | 私有原件、预览和只读原始证据 |
+| `/pages/{id}/document`、`/content-rebuild`、`/content-adopt` | 读取派生文档、预览与采用已有证据恢复；后两项路径同属 `/pages/{id}` |
+| `/pages/{id}/regions`、`/pages/{id}/extract` | 保存区域及主动按当前图文提取；裁剪/独立资产入口见图文核对说明 |
 | `/batches/{id}/recognize`、`/batches/{id}/retry`、`/batches/{id}/cancel` | 显式识别、失败重试、取消 |
 | `/papers`、`/papers/{id}/configuration`、`/batches/{id}/grouping` | 最小试卷及学生页组 |
 | `/sheets/{id}/answers/{draft_id}`、`/batches/{id}/grade`、`/batches/{id}/publish` | 逐题复核、建议批改与正式发布 |
