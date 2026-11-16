@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from .workbench import QuestionData
+from .question_contracts import QuestionData
 
 ID = Annotated[int, Field(strict=True, gt=0, le=2**63-1)]
 Key = Annotated[str, Field(min_length=1, max_length=100)]
@@ -95,6 +95,7 @@ class DraftEdit(Version):
     label: str = Field(default='', max_length=50)
     data: dict
     source_page_ids: list[ID] = Field(default_factory=list, max_length=100)
+    replace_visuals_from_sources: bool = False
 
 
 class ImportItem(Body):

@@ -26,6 +26,9 @@ test('draft controls stay locked until generation settles, then become editable'
     resolve({draft:{content:'AI草稿',question_type:'choice',options:['1','2','3','4'],answer:'A',analysis:'解析',difficulty:'medium',knowledge_points:['氧化还原反应']},draft_token:'test',audit_report:null})
     await pending;await ui.flush()
     assert.equal(ui.all(e=>e.type==='fieldset')[0].props.disabled,false)
+    assert.equal(ui.all(e=>e.type==='textarea').length,0,'completed AI drafts open as rendered questions')
+    ui.button('修改题目').props.onClick();await ui.flush()
+    ui.button('编辑文字 / 公式').props.onClick();await ui.flush()
     assert.equal(ui.all(e=>e.type==='textarea')[0].props.value,'AI草稿')
   }finally{ui.unmount()}
 })

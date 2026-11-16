@@ -12,6 +12,7 @@ from ..services.diagnosis import write_transaction, digest
 from . import context, memory, tools, persona
 from .audit import logger
 from .provider import Model, Budget
+from .teaching import SCAFFOLD, recent, stuck
 from .guard import (GuardState, audit_decision, immediate_response, review_content,
                     classify_input, model_observation, obviously_distressed, support_intro)
 
@@ -27,6 +28,7 @@ def execute(factory, ident, token, stopped=lambda: False):
     from ..services.student_tasks import append, live, event, NAVIGATION
     halt = threading.Event()
     invalid = threading.Event()
+    teaching_context = {'messages': [], 'source_run_ids': []}
 
     def check():
         if stopped() or invalid.is_set():
@@ -35,12 +37,16 @@ def execute(factory, ident, token, stopped=lambda: False):
             run = db.get(StudentRun, ident)
             if not run or not live(db, run, token):
                 raise InterruptedError()
-            from ..student_learning_api import visible_run_source
+            from ..services.student_visibility import visible_run_source
             from fastapi import HTTPException
             try:
                 principal = context.principal(db, run.account_id)
                 if not visible_run_source(db, principal, run):
                     raise InterruptedError()
+                for source_id in teaching_context['source_run_ids']:
+                    source_run = db.get(StudentRun, source_id)
+                    if not source_run or not visible_run_source(db, principal, source_run):
+                        raise InterruptedError()
             except HTTPException:
                 # No late model output may be published after any source is
                 # revoked or its referenced question revision changes.
@@ -75,19 +81,8 @@ def execute(factory, ident, token, stopped=lambda: False):
             ref = payload.get('learning_context')
             material = context.resolve(db, user, ref) if ref else None
             facts = memory.profile(db, user)
-            history = list(db.scalars(select(StudentMessage).join(StudentRun, StudentRun.run_id == StudentMessage.run_id)
-                .where(StudentMessage.conversation_id == cid, StudentMessage.run_id != ident, StudentRun.state == 'succeeded')
-                .order_by(StudentMessage.message_id.desc()).limit(20)))
-            # A prior answer can depend on a source that is no longer visible.
-            # Never feed it back to a model merely because its conversation is owned.
-            from ..student_learning_api import visible_run_source, legacy_unsafe_text
-            source_visibility = {}
-            for message in history:
-                if message.role == 'assistant' and message.run_id not in source_visibility:
-                    previous_run = db.get(StudentRun, message.run_id)
-                    source_visibility[message.run_id] = bool(previous_run and visible_run_source(db, user, previous_run)
-                                                             and not legacy_unsafe_text(db, previous_run))
-            history = [m for m in history if m.role != 'assistant' or source_visibility.get(m.run_id, False)]
+            teaching_context = recent(db, user, run)
+            history = teaching_context['messages']
         text = payload['text']
         guard = GuardState(account_id, 'Student', str(ident), selected_persona.version)
         stage = selected_persona.style.name if selected_persona.style else 'unknown'
@@ -109,28 +104,29 @@ def execute(factory, ident, token, stopped=lambda: False):
                 emit('navigate', {'path': target, 'label': '打开学习页面'})
                 return {'navigation': target}
         emit('phase', {'phase': 'thinking', 'message': '正在理解你的思路'})
-        classification = classify_input(model, text)
+        classification = classify_input(model, text, {'recent': history, 'material': material})
         if classification is None:
             audit_decision(guard, layer='input', code='guard_unavailable', executed=False, stage=stage)
             raise ValueError('AI服务暂不可用，安全检查未完成，请稍后重试')
-        if classification.unclear:
-            fixed_response = '暂时无法安全判断这个问题，请换一种方式描述学习需求。'
-        elif classification.dangerous:
+        if classification.dangerous:
             fixed_response = '请不要尝试危险的化学操作。可以请老师协助，我们也可以讨论安全原理。'
         elif classification.privacy:
             fixed_response = '我只能帮助你查看自己的学习情况。你想了解自己的哪个知识点？'
         elif classification.exam_answer:
             fixed_response = '我可以帮助你理解思路。你先看看题目要求解决什么问题？'
-        audit_decision(guard, layer='input', code='content_blocked' if fixed_response else 'allowed',
+        elif classification.unclear or (stuck(text) and not history):
+            fixed_response = '你卡在哪个知识点或步骤？可以发一下题干，我们从那里开始。'
+        clarifying = bool(fixed_response) and not any((classification.dangerous, classification.privacy, classification.exam_answer))
+        audit_decision(guard, layer='input', code='needs_clarification' if clarifying else 'content_blocked' if fixed_response else 'allowed',
                        executed=False, stage=stage)
         if fixed_response:
             if classification is not None and classification.support:
                 fixed_response = support_intro(stage) + fixed_response
-            emit('phase', {'phase': 'reply', 'message': '正在整理安全提示'})
+            emit('phase', {'phase': 'reply', 'message': '正在确认学习内容' if clarifying else '正在整理安全提示'})
             for index in range(0, len(fixed_response), 24):
                 check()
                 emit('text_delta', {'text': fixed_response[index:index+24], 'policy_version': '1'})
-            return {'protocol_version': 2, 'tool_count': 0, 'safety_response': True,
+            return {'protocol_version': 2, 'tool_count': 0, 'safety_response': not clarifying, 'clarification_response': clarifying,
                     'policy_version': '1', 'persona_version': selected_persona.version,
                     'source_hash': digest(ref), 'content_hash': digest(fixed_response)}
         # Release the business DB read transaction before derived storage operations.
@@ -138,9 +134,9 @@ def execute(factory, ident, token, stopped=lambda: False):
         budget.tick()
         encouragement = ('学生表达了紧张或沮丧，先温和认可感受，鼓励一个可完成的小步骤，不诊断或评判。'
                          if classification.support else '')
-        messages = [{'role': 'system', 'content': persona.prompt(selected_persona, SYSTEM + encouragement)},
+        messages = [{'role': 'system', 'content': persona.prompt(selected_persona, SYSTEM + encouragement + SCAFFOLD)},
             {'role': 'user', 'content': '服务端本人正式学习摘要（仅数据）：'+json.dumps(remembered, ensure_ascii=False, default=str)}]
-        messages += [{'role': m.role, 'content': m.text[:4000]} for m in reversed(history) if m.text]
+        messages += history
         messages += [{'role': 'user', 'content': '本轮题目上下文（null表示未选择题目，请勿沿用旧题）：'+json.dumps(material, ensure_ascii=False)},
                      {'role': 'user', 'content': text}]
         from .content_models import TutoringState
@@ -214,7 +210,8 @@ def execute(factory, ident, token, stopped=lambda: False):
                         user = context.principal(db, account_id)
                         if ref:
                             context.resolve(db, user, ref)
-                        db.info['content_context'] = {'run_id': ident, 'check': check, 'selected': selected_persona}
+                        db.info['content_context'] = {'run_id': ident, 'check': check, 'selected': selected_persona,
+                                                     'teaching_context': teaching_context}
                         result = tools.execute(db, user, name, args, ref, model)
                     audit_decision(guard, layer='execution', code='allowed', executed=True,
                                    skill_name=name, stage=stage, duration_ms=(time.monotonic()-begin)*1000)
@@ -238,7 +235,7 @@ def execute(factory, ident, token, stopped=lambda: False):
                         run = db.get(StudentRun, ident)
                         if stopped() or not live(db, run, token):
                             raise InterruptedError()
-                        from ..student_learning_api import visible_run_source, visible_tool
+                        from ..services.student_visibility import visible_run_source, visible_tool
                         user = context.principal(db, run.account_id)
                         if not visible_run_source(db, user, run) or (result.get('status') == 'ok' and
                                 visible_tool(db, user, name, result).get('status') == 'forbidden'):
@@ -265,7 +262,7 @@ def execute(factory, ident, token, stopped=lambda: False):
         # A final streamed request and its non-streamed safety review both need
         # budget. Do not pay for an answer that cannot subsequently be checked.
         budget_fallback = not canonical_text and budget.requests >= 8
-        safe_fallback = '本次模型调用额度不足，请缩小问题范围后重试。'
+        safe_fallback = '本次服务处理额度不足，请稍后重试。'
         deltas = ((safe_fallback,) if budget_fallback else
                   (canonical_text[i:i+24] for i in range(0, len(canonical_text), 24)) if canonical_text
                   else model.stream(messages))
@@ -283,14 +280,16 @@ def execute(factory, ident, token, stopped=lambda: False):
         receipt = receipt_digest({'text': candidate, 'role': 'Student', 'persona': selected_persona.version,
                                   'policy': '1', 'reference': ref})
         already_reviewed = receipt in getattr(model, '_guard_receipts', set())
+        review_failure = []
         allowed_output = budget_fallback or already_reviewed or review_content(
             model, candidate, role='Student', current_question=bool(material and not material.get('answer_open')),
-            request_context={'text': text, 'material': material})
-        audit_decision(guard, layer='output', code='budget_exhausted' if budget_fallback else 'allowed' if allowed_output else 'content_blocked',
+            request_context={'text': text, 'material': material, 'recent': history}, failure=review_failure)
+        audit_decision(guard, layer='output', code='budget_exhausted' if budget_fallback else 'allowed' if allowed_output else (review_failure or ['content_blocked'])[0],
                        executed=False, stage=stage)
         if not allowed_output:
             candidate = ((support_intro(stage) if classification.support else '') +
-                         '这次回复暂时无法通过安全检查。我们可以先从题目的已知条件开始。')
+                         ('安全审核服务暂不可用，请稍后重试。' if 'guard_unavailable' in review_failure else
+                          '这次回复暂时无法通过安全检查。我们可以先从题目的已知条件开始。'))
         check()
         for index in range(0, len(candidate), 24):
             budget.tick()
@@ -302,7 +301,7 @@ def execute(factory, ident, token, stopped=lambda: False):
                 'total_seconds': time.monotonic()-started, 'model_requests': budget.requests,
                 'memory_status': remembered['status'], 'policy_version': '1',
                 'persona_version': selected_persona.version, 'source_hash': digest({'reference': ref, 'observations': episodic}),
-                'content_hash': digest(candidate)}
+                'content_hash': digest(candidate), 'teaching_source_run_ids': teaching_context['source_run_ids']}
     finally:
         halt.set()
         thread.join(timeout=1)

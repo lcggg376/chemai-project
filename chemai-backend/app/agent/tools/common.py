@@ -8,7 +8,7 @@ from ...auth import load_principal
 from ...database import utcnow
 from ...models import Account, Question
 from ...banks import owned_questions
-from ...workbench import QuestionData
+from ...question_contracts import QuestionData
 from ..tool_models import ToolRun, ToolDraft
 
 

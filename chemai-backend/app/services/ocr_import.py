@@ -5,7 +5,8 @@ from sqlalchemy import select
 from ..auth import owned_banks
 from ..models import ExamBank
 from ..ocr_models import OCRQuestionDraft, OCRImportReceipt, OCRPage
-from ..workbench import QuestionData, run_audit
+from ..question_contracts import QuestionData
+from .question_authoring import run_audit
 from .ocr_common import transaction, digest, batch_guard, version, audit
 from .ocr_grading import checked_question
 
@@ -15,6 +16,16 @@ def guard(db, user, draft_id):
     if not draft:
         raise HTTPException(404, '题目草稿不存在')
     return draft, batch_guard(db, user, draft.batch_id, True)
+
+
+def fingerprint(db, draft):
+    sources = []
+    for source in draft.sources:
+        page = db.get(OCRPage, source['page_id'])
+        if not page or page.batch_id != draft.batch_id:
+            raise HTTPException(404, '来源页面不存在')
+        sources.append([page.page_id, page.revision])
+    return digest([draft.data, draft.sources, sources])
 
 
 def edit(db, user, batch_id, data, draft_id=None):
@@ -39,6 +50,27 @@ def edit(db, user, batch_id, data, draft_id=None):
         pages = list(db.scalars(select(OCRPage).where(OCRPage.batch_id == batch_id, OCRPage.page_id.in_(source_ids))))
         if len(pages) != len(source_ids):
             raise HTTPException(404, '来源页面不存在')
+        if 'visual_content' not in data.data and draft.data.get('visual_content'):
+            data.data = {**data.data, 'visual_content': draft.data['visual_content']}
+        if data.replace_visuals_from_sources:
+            from .question_visuals import create as create_asset
+            planned = [(page, region) for page in pages for region in (page.content_document or {}).get('regions', [])
+                       if region['confirmed'] and region['question_label'].strip() == data.label]
+            if len(planned) > 20:
+                raise HTTPException(422, '每题最多关联20个图片或表格区域')
+            visuals = []
+            for page, region in planned:
+                ident = create_asset(db, user, page.page_id, region['id'], page.revision, atomic=False)
+                visuals.append({'asset_id': ident, 'slot': region['slot'], 'kind': region['kind'], 'table': region.get('table')})
+            data.data = {**data.data, 'visual_content': {'blocks': visuals}}
+        if 'visual_content' in data.data:
+            from .question_visuals import validate_assets
+            try:
+                validate_assets(db, user.profile_id, data.data['visual_content'])
+            except ValueError:
+                raise HTTPException(422, '试题图文引用不合法') from None
+        if len(json.dumps(data.data, ensure_ascii=False)) > 80000:
+            raise HTTPException(422, '图文题目内容超限，请缩减表格文字或分题保存')
         previous_sources = {source['page_id']: source for source in draft.sources}
         origins = dict(draft.field_origins)
         for name, value in data.data.items():
@@ -46,7 +78,8 @@ def edit(db, user, batch_id, data, draft_id=None):
                 origins[name] = 'teacher'
         draft.field_origins = {name: origins.get(name, 'teacher') for name in data.data}
         draft.data, draft.label = data.data, data.label
-        draft.sources = [previous_sources.get(page.page_id) or {'page_id': page.page_id, 'origin': 'teacher', 'snippet': page.text[:2000]} for page in pages]
+        draft.sources = [{**(previous_sources.get(page.page_id) or {'page_id': page.page_id, 'origin': 'teacher'}),
+                          'revision': page.revision, 'snippet': page.text[:2000]} for page in pages]
         draft.audit, draft.audit_hash = None, None
         draft.revision += 1
         batch.revision += 1
@@ -60,7 +93,7 @@ def audit_draft(db, user, draft_id, data):
         version(draft, data.revision)
         normalized = QuestionData.model_validate(draft.data)
         report = run_audit(normalized.content, normalized.analysis)
-        draft.audit, draft.audit_hash = report, digest(draft.data)
+        draft.audit, draft.audit_hash = report, fingerprint(db, draft)
     return report
 
 
@@ -86,7 +119,7 @@ def import_one(db, user, batch_id, selected):
         if earlier and not selected.new_version:
             raise HTTPException(409, '该草稿已有正式题目，请明确确认创建新题版本')
         normalized = QuestionData.model_validate(draft.data)
-        if draft.audit_hash != digest(draft.data) or not draft.audit:
+        if draft.audit_hash != fingerprint(db, draft) or not draft.audit:
             raise HTTPException(409, '请先审核当前草稿')
         question = checked_question(db, user, normalized, selected.confirm_review, selected.bank_id, source='ocr')
         db.add(OCRImportReceipt(draft_id=draft.draft_id, revision=draft.revision, bank_id=selected.bank_id, question_id=question.question_id,

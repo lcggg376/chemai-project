@@ -71,7 +71,7 @@ def append(factory, ident, token, kind, data, stopped=lambda: False):
             raise InterruptedError()
         if kind == 'text_delta':
             from ..agent.context import principal
-            from ..student_learning_api import visible_run_source
+            from .student_visibility import visible_run_source
             user = principal(db, run.account_id)
             if not visible_run_source(db, user, run):
                 raise InterruptedError()

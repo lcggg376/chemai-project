@@ -8,7 +8,7 @@ FeCl3 CuO Cu2O Cu(OH)2 AgNO3 AgCl BaCl2 BaSO4 Na2SO4 KNO3 KCl KClO3 MnO2
 NH4Cl NH4NO3 (NH4)2SO4 Na2O Na2O2 C2H5OH CH3COOH C6H6 C2H4 C2H2 C6H12O6'''.split()
 BARE = re.compile(r'(?<![A-Za-z0-9_\\])(?:'+ '|'.join(re.escape(x) for x in sorted(FORMULAS, key=len, reverse=True))+r')(?![A-Za-z0-9_])')
 PROTECTED = re.compile(r'```[\s\S]*?```|`[^`\n]*`|<smiles>[\s\S]*?</smiles>|SMILES\s*[:：]\s*[A-Za-z0-9@+*\-\[\]\(\)=#$\\/%.:]+', re.I)
-MATH = re.compile(r'(?<!\\)\$\$[\s\S]*?(?<!\\)\$\$|(?<!\\)\$[^$\n]*?(?<!\\)\$')
+MATH = re.compile(r'(?<!\\)\$\$[\s\S]*?(?<!\\)\$\$|(?<!\\)\$[^$\n]*?(?<!\\)\$|\\\[[\s\S]*?\\\]|\\\([^\n]*?\\\)')
 ARROWS = {'→': r'\rightarrow', '⇌': r'\rightleftharpoons', '↑': r'\uparrow', '↓': r'\downarrow'}
 
 

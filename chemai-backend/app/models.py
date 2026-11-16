@@ -16,6 +16,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
 
 from .database import Base, UTCDateTime, utcnow
+from .ocr_document import VisualContent
 from .json_schemas import (
     AuditReport, BarrierProfile, LearningPlan, Option, QuestionSnapshot,
     QuestionStats, ReviewEntry, SchemaJSON, WeakKnowledgePoint, DiagnosisProfile,
@@ -291,6 +292,7 @@ class Question(TimestampMixin, Base):
     bank_id: Mapped[int | None] = mapped_column(Integer, index=True)
     teacher_id: Mapped[int] = mapped_column(Integer, index=True)
     content: Mapped[str] = mapped_column(Text)
+    visual_content: Mapped[dict] = mapped_column(SchemaJSON(VisualContent), default=lambda: {'blocks': []}, server_default='{"blocks": []}')
     question_type: Mapped[QuestionType] = mapped_column(enum_type(QuestionType))
     options: Mapped[list | None] = mapped_column(SchemaJSON(list[Option]))
     answer: Mapped[str] = mapped_column(Text)
@@ -599,3 +601,6 @@ from .agent import management_models  # noqa: E402,F401
 from .agent import content_models  # noqa: E402,F401
 
 from .services import parent_events  # noqa: E402,F401
+
+from . import teacher_chat_models  # noqa: F401
+from . import visual_models  # noqa: F401

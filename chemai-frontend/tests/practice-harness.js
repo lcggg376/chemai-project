@@ -5,7 +5,7 @@ import * as Vue from 'vue'
 export async function mountPractice(api,role='student',saved='7',componentName='PracticeWorkbench',extraProps={}){
  const {descriptor}=parse(readFileSync(new URL('../src/'+componentName+'.vue',import.meta.url),'utf8'))
  let code=compileScript(descriptor,{id:'practice-test',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
- code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','return')
+ code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','const QuestionVisuals={props:["content"],setup:p=>()=>p.content?Vue.h("span",{"data-visual":JSON.stringify(p.content)}):null};return')
  let interval
  const storage=new Map(saved?[['chemai_practice_1',saved]]:[])
  const sessionStorage={getItem:k=>storage.get(k),setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)}

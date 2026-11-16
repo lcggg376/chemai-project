@@ -1,0 +1,72 @@
+name: System regression
+
+'on':
+  pull_request:
+  push:
+    branches: [master, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: system-regression-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      PYTHONUTF8: '1'
+      PRACTICE_REAL_VERIFY: '0'
+      PARENT_WORKER_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: 'chemai-backend/requirements*.txt'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: chemai-frontend/package-lock.json
+      - name: Install backend test dependencies
+        run: python -m pip install -r chemai-backend/requirements-dev.txt
+      - name: Check Python dependency consistency
+        run: python -m pip check
+      - name: Backup archive and isolated restore checks
+        run: python -W error::ResourceWarning -m unittest discover -s scripts/tests -p test_backup.py -v
+      # .tools is an optional local portable environment, not a CI dependency.
+      - name: Install frontend dependencies
+        run: |
+          if (Test-Path .tools/env.ps1) { . .\.tools\env.ps1 }
+          npm --prefix chemai-frontend ci
+      - name: Frontend tests
+        run: |
+          if (Test-Path .tools/env.ps1) { . .\.tools\env.ps1 }
+          npm --prefix chemai-frontend test
+      - name: Build frontend for backend page/fixture tests
+        run: |
+          if (Test-Path .tools/env.ps1) { . .\.tools\env.ps1 }
+          npm --prefix chemai-frontend run build
+      - name: Backend tests including API authentication coverage
+        working-directory: chemai-backend
+        run: |
+          New-Item -ItemType Directory -Force ../qa-artifacts/ci | Out-Null
+          $env:DATABASE_URL = 'sqlite:///' + ($env:RUNNER_TEMP.Replace('\', '/')) + '/chemai-ci-unused.db'
+          python -m pytest -q -W error::DeprecationWarning --tb=short --junitxml=../qa-artifacts/ci/pytest.xml
+      - name: Compare deterministic regression baseline
+        if: always()
+        run: python scripts/check_regression.py qa-artifacts/ci/pytest.xml --output qa-artifacts/ci/gate.json
+      - name: Local configuration and redaction checks
+        run: ./scripts/tests/Test-LocalConfig.ps1
+      - name: Archive test and gate reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: system-regression-${{ github.run_id }}
+          path: qa-artifacts/ci/
+          if-no-files-found: warn

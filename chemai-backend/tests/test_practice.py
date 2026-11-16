@@ -178,6 +178,78 @@ def test_generated_warning_requires_teacher(client,engine,seeded,monkeypatch):
     assert submit(client,obj).status_code==200
 
 
+def test_generation_retry_receives_latest_teacher_rejection(client,engine,seeded,monkeypatch):
+    seen = []
+    def fake(kind, payload):
+        seen.append(dict(payload))
+        return {'content':'水的化学式是什么？','question_type':payload['question_type'],
+            'options':['H2O','HO','O2','H2'],'answer':'A','analysis':'水的化学式为H2O。',
+            'knowledge_points':['化学式'],'difficulty':payload['difficulty']}, 'test-model'
+    monkeypatch.setattr(service, 'call_model', fake)
+    obj = start(client, seeded, count=1)
+    run_jobs(engine)
+    obj = get_session(client, obj)
+    job_id = obj['jobs'][0]['job_id']
+    assert 'teacher_feedback' not in seen[-1]
+    for reason in ['解析的方程式未配平，请纠正。', '请重新核对所有元素守恒，不复用错误方程式。']:
+        response = client.post(f'/api/practice/jobs/{job_id}/reject', headers=login(client),
+            json={'confirm':False, 'reason':reason})
+        assert response.status_code == 200, response.text
+        with Session(engine) as db:
+            db.add(PracticeReviewEvent(session_id=obj['session_id'], teacher_id=seeded['teacher_id'],
+                detail={'job_id':job_id+9000, 'action':'reject_generated', 'reason':'unrelated feedback'}))
+            db.commit()
+        response = client.post(f'/api/practice/jobs/{job_id}/retry', headers=login(client,'student'))
+        assert response.status_code == 200, response.text
+        run_jobs(engine)
+        obj = get_session(client, obj)
+        assert seen[-1].get('teacher_feedback') == reason
+        assert obj['jobs'][0]['state'] == 'awaiting_review' and not obj['items']
+        assert 'result' not in obj['jobs'][0]
+
+
+@pytest.mark.parametrize('first', ['水的化学式是什么？', '水' * 1100], ids=['short', 'bounded'])
+def test_duplicate_generation_retry_receives_existing_stems(client,engine,seeded,monkeypatch,first):
+    seen = []
+    def fake(kind, payload):
+        seen.append(dict(payload))
+        # Reproduce a duplicate on the next question; correction on retry
+        # depends on the generator actually receiving its exclusion context.
+        content = '哪种物质是水？' if len(seen) >= 3 and payload.get('existing_questions') else first
+        return {'content':content,'question_type':payload['question_type'],
+            'options':['H2O','HO','O2','H2'],'answer':'A','analysis':'水的化学式为H2O。',
+            'knowledge_points':['化学式'],'difficulty':payload['difficulty']}, 'test-model'
+    monkeypatch.setattr(service, 'call_model', fake)
+    obj = start(client, seeded, count=2)
+    run_jobs(engine)
+    obj = get_session(client, obj)
+    first_job = obj['jobs'][0]['job_id']
+    approved = client.post(f'/api/practice/jobs/{first_job}/approve', headers=login(client),
+        json={'confirm':True, 'reason':'已审核题目与答案'})
+    assert approved.status_code == 200, approved.text
+    obj = get_session(client, obj)
+    submitted = submit(client, obj)
+    assert submitted.status_code == 200, submitted.text
+    obj = submitted.json()
+    response = client.post(f"/api/practice/sessions/{obj['session_id']}/next", headers=login(client,'student'),
+        json={'expected_revision':obj['revision']})
+    assert response.status_code == 200, response.text
+    run_jobs(engine)
+    obj = get_session(client, obj)
+    job = next(j for j in obj['jobs'] if j['state'] == 'manual_required')
+    assert job['error'] == '模型重复出题，请重试' and len(obj['items']) == 1
+    assert seen[-1].get('existing_questions') == [{'content':first[:1000]}]
+    response = client.post(f"/api/practice/jobs/{job['job_id']}/retry", headers=login(client,'student'))
+    assert response.status_code == 200, response.text
+    run_jobs(engine)
+    obj = get_session(client, obj)
+    assert seen[-1]['existing_questions'] == [{'content':first[:1000]}]
+    assert seen[-1]['previous_generation_error'] == '模型重复出题，请重试'
+    assert next(j for j in obj['jobs'] if j['job_id'] == job['job_id'])['state'] == 'awaiting_review'
+    assert len(obj['items']) == 1 and obj['score'] == 10
+    assert 'result' not in next(j for j in obj['jobs'] if j['job_id'] == job['job_id'])
+
+
 @pytest.mark.parametrize('score',[-1,11,float('inf'),float('nan'),True,1.001])
 def test_invalid_ai_grade(score):
     with pytest.raises(ValueError):

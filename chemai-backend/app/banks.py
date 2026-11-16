@@ -53,7 +53,7 @@ def write_transaction(session):
 
 def question_info(q):
     return {key: getattr(q, key) for key in (
-        "question_id", "bank_id", "content", "question_type", "options", "answer", "analysis",
+        "question_id", "bank_id", "visual_content", "content", "question_type", "options", "answer", "analysis",
         "knowledge_points", "difficulty", "source", "audit_status", "audit_report", "created_at", "updated_at")}
 
 

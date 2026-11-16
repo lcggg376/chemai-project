@@ -1,7 +1,7 @@
 """Teacher input and output contracts; identity/approval never comes from the LLM."""
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from ...workbench import QuestionData
+from ...question_contracts import QuestionData
 
 ID = Annotated[int, Field(strict=True, gt=0, le=2**63-1)]
 Tag = Annotated[str, Field(min_length=1, max_length=100)]

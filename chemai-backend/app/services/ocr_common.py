@@ -19,13 +19,15 @@ def check_class(db, user, class_id):
     return fresh
 
 
-def batch_guard(db, user, batch_id, mutate=False):
+def batch_guard(db, user, batch_id, mutate=False, *, include_deleted=False):
     batch = db.get(OCRBatch, batch_id)
     if user.role != 'teacher':
         raise HTTPException(403, '仅教师可使用OCR工作台')
     if not batch or batch.account_id != user.account_id or batch.teacher_id != user.profile_id or batch.school_id != user.school_id:
         raise HTTPException(404, '材料不存在')
     check_class(db, user, batch.class_id)
+    if batch.session_state == 'DELETED' and not include_deleted:
+        raise HTTPException(404, '批次已删除')
     if mutate and batch.cancelled:
         raise HTTPException(409, '批次已取消，已发布记录仍然保留')
     return batch

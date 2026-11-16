@@ -1,4 +1,5 @@
 <script setup>
+import {createApiClient} from './apiClient.js'
 import {ref,onMounted,onBeforeUnmount,computed,watch} from 'vue'
 import {studentRoute,studentNext} from './studentRoutes.js'
 import StudentHome from './StudentHome.vue'
@@ -25,17 +26,10 @@ function navigate(path,replace=false){if(!window.dispatchEvent(new CustomEvent('
 function agentNavigate(event){navigate(studentNext(event.detail))}
 function sync(){route.value=studentRoute(location.pathname+location.search);lastURL=route.value.url}
 function pop(){const target=location.pathname+location.search;if(!window.dispatchEvent(new CustomEvent('practice-navigation',{cancelable:true,detail:{proceed:()=>write(target)}}))){history.pushState({student:true},'',lastURL);return}sync();window.dispatchEvent(new Event('student-route-changed'))}
-async function api(path,options={}){
- const original=token.value,v=generation,body=options.body
- const response=await fetch('/api'+path,{...options,body:body&&typeof body==='object'&&!(body instanceof FormData)&&!(body instanceof URLSearchParams)?JSON.stringify(body):body,
-  headers:{...(original?{Authorization:'Bearer '+original}:{}),...(body&&!(body instanceof FormData)&&!(body instanceof URLSearchParams)?{'Content-Type':'application/json'}:{}),...options.headers}})
- if(!alive||v!==generation||original!==token.value)throw Error('账号或页面已变化')
- if(!response.ok){let data;try{data=await response.json()}catch{};if(response.status===401){token.value='';user.value=null;profile.value=null;generation++;sessionStorage.removeItem('chemai_token')}
-  throw Object.assign(Error(typeof data?.detail==='string'?data.detail:response.status===422?'请检查填写内容':'请求失败，请重试'),{status:response.status})}
- if(options.responseType==='stream')return response.body
- if(options.responseType==='blob')return response.blob()
- return response.status===204?null:response.json()
-}
+const api=createApiClient({fetch,getSession:()=>({token:token.value,version:generation}),
+ isCurrent:s=>alive&&s.version===generation&&s.token===token.value,
+ onUnauthorized:()=>{generation++;token.value='';user.value=null;profile.value=null;sessionStorage.removeItem('chemai_token')}
+})
 async function badges(){if(user.value?.role!=='student')return;const v=++badgeGeneration;const results=await Promise.allSettled([api('/review/summary'),api('/notifications/unread-count')]);if(!alive||v!==badgeGeneration)return;if(results[0].status==='fulfilled')due.value=results[0].value.due;if(results[1].status==='fulfilled')notificationUnread.value=results[1].value.global_unread}
 async function capabilities(){try{const data=await api('/student/capabilities');if(alive)demoMode.value=data.demo_mode}catch{}}
 async function identity(){if(!token.value){loading.value=false;return}try{user.value=await api('/auth/me');if(user.value.role==='student'){profile.value=await api('/student/me');await badges();capabilities();if(!family&&route.value.page==='login'){const next=new URLSearchParams(location.search).get('next');write(studentNext(next),true)}}}catch(e){error.value=e.message}finally{loading.value=false}}

@@ -412,3 +412,17 @@ def test_teacher_plan_task_starts_once_and_tracks_real_confirmation(client, monk
         json={'score': 10, 'reason': '合成验收：核对作答并正式确认', 'feedback': '已核对', 'expected_revision': revision})
     assert reviewed.status_code == 200, reviewed.text
     assert client.get(f'/api/student/plans/{pid}', headers=s).json()['tasks']['d1']['confirmed_count'] == 1
+
+
+@pytest.mark.parametrize('ident', [None, 'missing-preview'])
+def test_idle_preview_poll_does_not_compete_with_existing_writer(engine, ident):
+    from app.agent.tools.practice_tools import process_one
+    from app.database import make_session_factory
+
+    # An idle scheduler must remain a reader while a request owns SQLite's writer.
+    with engine.connect().execution_options(sqlite_immediate=True) as writer:
+        writer.begin()
+        try:
+            assert process_one(make_session_factory(engine), ident) is False
+        finally:
+            writer.rollback()

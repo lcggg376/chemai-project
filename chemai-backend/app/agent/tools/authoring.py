@@ -6,7 +6,8 @@ from ...auth import owned_banks
 from ...models import ExamBank, Question, ExamBankQuestion
 from ...api import paginate
 from ...banks import bank_for_write
-from ...workbench import QuestionData, run_audit
+from ...question_contracts import QuestionData
+from ...services.question_authoring import run_audit
 from ...services.diagnosis import write_transaction
 from ..tool_models import ToolDraft
 from .common import draft_view, digest, own_draft, owned_question, question_data, identity

@@ -1,0 +1,73 @@
+{
+  "questions": [
+    {
+      "label": "1",
+      "data": {
+        "content": "1.中华传统技艺,凸显人民智慧。下列选项所涉及材料的主要成分属于合金的是\n剪纸\n中医针灸\n篆刻\n活字印刷术",
+        "question_type": "choice",
+        "options": [
+          "纸哪吒",
+          "石印章",
+          "木活字",
+          "不锈钢针"
+        ],
+        "answer": "",
+        "knowledge_points": [],
+        "analysis": "",
+        "difficulty": "medium"
+      }
+    },
+    {
+      "label": "2",
+      "data": {
+        "content": "2.在法拉第发现苯200周年之际,我国科学家首次制备了以金属M为中心的多烯环配合物。该配合物具\n有芳香性,其多烯环结构(如图)形似梅花。 该多烯环上\n[M].",
+        "question_type": "choice",
+        "options": [
+          "C-H键是共价键",
+          "有8个碳碳双键",
+          "共有16个氢原子",
+          "不能发生取代反应"
+        ],
+        "answer": "",
+        "knowledge_points": [],
+        "analysis": "",
+        "difficulty": "medium"
+      }
+    },
+    {
+      "label": "3",
+      "data": {
+        "content": "3.现代科技,增强国力,增进民生福祉。下列说法正确的是",
+        "question_type": "choice",
+        "options": [
+          "我国科学家首次测得了月球背面月幔水含量$1molH_{2}O$质量为10g",
+          "利用MoS2成功为金属材料 “重塑金身” , $Mo$ S _ { 2 } 中Mo的化合价为+6",
+          "穿上电动机械腿,助力行走不是梦,行走时电池将电能转化为化学能",
+          "沙海养鱼出治沙新路,让沙海沙山变成金山银山,鱼肉富含蛋白质"
+        ],
+        "answer": "",
+        "knowledge_points": [],
+        "analysis": "",
+        "difficulty": "medium"
+      }
+    },
+    {
+      "label": "4",
+      "data": {
+        "content": "4.劳动创造美好生活。下列对劳动项目涉及的相关化学知识表述错误的是",
+        "question_type": "choice",
+        "options": [
+          "向燃煤中加入生石灰以脱硫减排；$CaSO_{4}+CO_{3}^{2-}\\rightleftharpoons{}CaCO_{3}+SO_{4}^{2-}$ ",
+          "用$BaCl_{2}$和盐酸检验粗盐中是否含$SO_{4}^{2-}$；$Ba^{2+}+SO_{4}^{2-}=BaSO_{4}\\downarrow{}$ ",
+          "使用$MgCl_{2}$溶液点卤制豆腐；$MgCl_{2}$使蛋白质盐析",
+          "用铁粉、 活性炭、 食盐等制暖贴；使用时铁粉被氧化,反应放热"
+        ],
+        "answer": "",
+        "knowledge_points": [],
+        "analysis": "",
+        "difficulty": "medium"
+      }
+    }
+  ],
+  "answers": []
+}

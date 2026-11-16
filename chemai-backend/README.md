@@ -2,7 +2,13 @@
 
 FastAPI 后端，使用 Python 3.12、SQLAlchemy 2.x、SQLite 与 Alembic。
 
+生产容器部署见[单镜像部署说明](../deploy/README.md)，包含环境变量模板、前后端镜像、数据卷、启动迁移和升级前备份步骤。
+
 教师出题工作台已实现，入口 `/workbench`。从根目录执行 `./start-workbench.ps1` 可构建并启动（默认 8001 端口）。完整启动、AI 服务配置、API 行为及审核边界见 `../chemai-frontend/README.md`。工作台 API 位于 `/api/workbench`，沿用本节描述的教师 JWT 和题库归属权限。
+
+教师基础聊天入口为 `/teacher/chat`，API 为 `/api/teacher/chat`，支持化学及日常问答、连续追问、本人持久会话、停止与失败重试。聊天不调用题库、学情、OCR或发布工具；配置、接口及0015迁移/回滚说明见[教师聊天说明](docs/teacher-chat.md)。
+
+OCR 公式证据恢复、结构图/表格关联及独立插图的操作与升级说明见[化学 OCR 图文核对](docs/ocr-content-fidelity.md)；历史批次删除/撤销、实时框选和公式编辑见[工作台使用说明](docs/ocr-workbench-usability.md)。真实 AI 出题偶发空正文的排查与验证见[出题故障记录](docs/authoring-generation-fix.md)。这些本地验收记录不代表已完成线上部署。
 
 在本目录下使用 PowerShell 执行：
 
@@ -38,6 +44,8 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
+确定性发布检查还包括业务 API 认证覆盖、弃用警告检查、前端测试与构建，以及逐测试 ID 基线比较；从项目根目录运行的完整命令见[系统回归与 CI](docs/system-testing.md)。题目契约、审核、学生历史授权回查和 SSE 游标校验的当前路径见[共享模块边界](docs/module-boundaries.md)。
+
 默认数据库为 `chemai-backend/data/chemai.db`，与启动目录无关，可用环境变量 `DATABASE_URL` 覆盖，例如 `sqlite:///G:/data/chemai.db`。相对数据库路径相对于后端目录解析。应用启动不会自动创建表，不写入演示账号。每次连接启用外键、WAL 和 5 秒锁等待；显式事务保证失败时回滚，包括初始迁移遇到旧表冲突时。已有数据库先备份，不能用初始迁移覆盖未知旧结构。
 
 修改模型后，先生成并审查迁移，再升级：
@@ -47,7 +55,7 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 .\.venv\Scripts\python.exe -m alembic upgrade head
 ```
 
-`downgrade base` 会删除业务表，只用于一次性测试库。实际回退应停止服务并恢复迁移前备份。当前 head 为 `0002`，原始 `0001` 保持不变。
+`downgrade base` 会删除业务表，只用于一次性测试库。实际回退应停止服务并恢复迁移前备份。当前 head 为 `0017`，原始 `0001` 保持不变；`0015` 新增教师聊天独立表，`0016` 新增 OCR 派生文档，`0017` 新增题目图文与独立插图。已有相应内容时拒绝有损降级，升级前须备份数据库及私有文件。
 
 `0002` 为 students、exam_papers、exam_paper_questions 的六项唯一约束区分名称，解决 Alembic 对重名约束的比较不稳定；不改变唯一性列集合或题目业务字段。SQLite 迁移在专用连接中事务化重建三张表并恢复索引，提交前执行全库外键检查；应用连接仍默认开启外键。升级/回退和故障回滚由 `tests/test_migration_0002.py` 使用完整学习引用链验证。该迁移需要在线连接，不支持离线 SQL 生成。
 
@@ -83,9 +91,10 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 | Student.barrier_profile / Diagnosis.barrier_profile | concept/reading/expression 三个 0–1 占比，总和为 1；未诊断时为 null |
 | Question.options | 选择题为四个 `{label: A/B/C/D, text}`，非选择题为 null |
 | Question.knowledge_points | 字符串数组 |
+| Question.visual_content | 默认空 `blocks`；独立插图引用及可选表格文字，不含私有文件路径 |
 | Question.audit_report | coefficient/condition/product/structure 各含 status/detail，另含 overall、duration_ms |
 | ExamPaper.question_stats | questions[] 含 question_number/error_count/error_rate/knowledge_points/common_errors，high_error_knowledge_points[] 含 name/error_rate，average_score |
-| ExamPaperQuestion.snapshot | content/question_type/options/answer/analysis/knowledge_points |
+| ExamPaperQuestion.snapshot | content/question_type/options/answer/analysis/knowledge_points；新快照可含 visual_content，旧快照保持兼容 |
 | Diagnosis.weak_knowledge_points / suggestions | `[{name, error_rate}]` / 字符串数组 |
 | ReviewPlan.history | `[{level, reviewed_at, is_correct}]` |
 | Student.current_plan | title/created_at/daily_tasks[]，每天含 day/topic/exercise_count |
@@ -96,7 +105,7 @@ $env:JWT_SECRET_KEY = & .\.venv\Scripts\python.exe -c "import secrets; print(sec
 
 ## 用户认证与权限
 
-认证逻辑位于 `app/auth.py`，ASGI 中间件位于 `app/middleware/auth.py`。JWT 由 **python-jose** 签发与验证，固定 HS256、必需 sub/iat/exp、默认 30 分钟有效期；`ACCESS_TOKEN_EXPIRE_MINUTES` 可设为 1–10080 的整数。启动时要求 `JWT_SECRET_KEY` 至少 32 字节，缺失或无效则启动失败。上方随机生成命令不把密钥写入仓库；若希望重启后已有令牌继续有效，应在部署环境中持久配置同一随机密钥。可编辑被 Git 忽略的 `chemai-backend/.env` 配置模型密钥，根目录 `start-workbench.ps1` 会按字面值导入配置且保留已有非空环境变量，不打印值。直接运行 uvicorn 仍只读取进程环境，不自动加载 `.env`。`.env.example` 提供无真实密钥的模板。
+认证逻辑位于 `app/auth.py`，ASGI 中间件位于 `app/middleware/auth.py`。JWT 由 **python-jose** 签发与验证，固定 HS256、必需 sub/iat/exp、默认 30 分钟有效期；`ACCESS_TOKEN_EXPIRE_MINUTES` 可设为 1–10080 的整数。启动时要求 `JWT_SECRET_KEY` 至少 32 字节，缺失或无效则启动失败。上方随机生成命令不把密钥写入仓库；若希望重启后已有令牌继续有效，应在部署环境中持久配置同一随机密钥。可编辑被 Git 忽略的 `chemai-backend/.env` 配置模型密钥，根目录 `start-workbench.ps1` 会按字面值导入配置且保留已有非空环境变量，不打印值。直接运行默认应用的 uvicorn 也会读取后端 `.env`，已有非空进程环境变量优先。`.env.example` 提供无真实密钥的模板。
 
 密码用 Argon2 哈希，创建密码要求 12–128 个字符。用户名去首尾空白、不区分大小写，密码保留空白。未知账号、错误密码、已停用账号或未批准教师均返回相同 401；每个保护请求重新读取当前账号和角色，不信任令牌中的角色声明。
 

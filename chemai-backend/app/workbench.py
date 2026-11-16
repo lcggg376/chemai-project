@@ -1,71 +1,31 @@
 """Teacher-owned question authoring. Generated results are transient drafts."""
 import json
+import logging
 import os
 import time
-from typing import Annotated, Literal
+from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Response, Request
 from jose import jwt, JWTError
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import ValidationError
 from sqlalchemy import select, func, update as sql_update
 
 from .api import DB, BankUser, PositiveID, Offset, Limit, find, paginate, delete_resource
 from .auth import owned_banks
-from .audit import audit_question
+from .question_contracts import QuestionData, SaveData, GenerateData
+from .services.question_authoring import run_audit, assign
 from .models import Question, ExamBank, ExamBankQuestion, Difficulty, QuestionType
 from .banks import owned_questions, filter_questions, add_members, write_transaction
 
 router = APIRouter(prefix="/api/workbench", tags=["出题工作台"])
-Text = Annotated[str, Field(min_length=1, max_length=20000)]
-Tag = Annotated[str, Field(min_length=1, max_length=100)]
-
-
-def run_audit(content, analysis):
-    try:
-        return audit_question(content, analysis)
-    except Exception:
-        # Never persist or return an approved draft when auditing itself failed.
-        raise HTTPException(503, "审核服务暂时不可用，请稍后重新审核") from None
-
-
-class QuestionData(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    content: Text
-    question_type: QuestionType = QuestionType.CHOICE
-    options: list[Annotated[str, Field(min_length=1, max_length=3000)]] | None = None
-    answer: Text
-    analysis: str = Field(default="", max_length=20000)
-    difficulty: Difficulty = Difficulty.MEDIUM
-    knowledge_points: list[Tag] = Field(min_length=1, max_length=20)
-
-    @model_validator(mode="after")
-    def validate_choice(self):
-        self.knowledge_points = list(dict.fromkeys(self.knowledge_points))
-        if self.question_type == QuestionType.CHOICE:
-            if not self.options or len(self.options) != 4 or self.answer not in "ABCD" or len(self.answer) != 1:
-                raise ValueError("单选题须有四个选项，答案为 A/B/C/D")
-        elif self.options:
-            raise ValueError("非选择题不应包含选项")
-        return self
-
-
-class SaveData(QuestionData):
-    bank_id: int = Field(gt=0, le=2**63 - 1)
-    confirm_review: bool = False
-    draft_token: str | None = Field(default=None, max_length=4096)
-
-
-class GenerateData(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    knowledge_points: list[Tag] = Field(min_length=1, max_length=20)
-    difficulty: Literal["easy", "medium", "hard"] = "medium"
-    question_type: QuestionType = QuestionType.CHOICE
+log = logging.getLogger(__name__)
 
 
 def info(q):
     return {key: getattr(q, key) for key in (
-        "question_id", "bank_id", "content", "question_type", "options", "answer", "analysis",
+        "question_id", "bank_id", "visual_content", "content", "question_type", "options", "answer", "analysis",
         "knowledge_points", "difficulty", "source", "audit_status", "audit_report", "created_at", "updated_at")}
 
 
@@ -93,15 +53,6 @@ def audit(data: QuestionData, principal: BankUser):
     return run_audit(data.content, data.analysis)
 
 
-def assign(question, data):
-    for key, value in data.model_dump(exclude={"bank_id", "confirm_review", "draft_token"}).items():
-        if key == "options" and value:
-            value = [{"label": label, "text": text} for label, text in zip("ABCD", value)]
-        setattr(question, key, value)
-    report = run_audit(data.content, data.analysis)
-    if report["overall"] == "blocked" or (report["overall"] == "warning" and not data.confirm_review):
-        raise HTTPException(409, {"message": "请修改被拦截内容" if report["overall"] == "blocked" else "请完成人工复核并确认", "audit_report": report})
-    question.audit_report, question.audit_status = report, report["overall"]
 
 
 @router.post("/questions", status_code=201)
@@ -117,7 +68,7 @@ def create(data: SaveData, request: Request, session: DB, principal: BankUser):
             question.source = "ai"
         except (JWTError, KeyError, ValueError):
             raise HTTPException(422, "AI 草稿凭据无效或已过期，请重新生成") from None
-    assign(question, data)
+    assign(question, data, session)
     with write_transaction(session):
         session.add(question)
     return info(question)
@@ -127,7 +78,7 @@ def create(data: SaveData, request: Request, session: DB, principal: BankUser):
 def update(question_id: PositiveID, data: SaveData, session: DB, principal: BankUser):
     question = find(session, owned_questions(principal).where(Question.question_id == question_id))
     bank = find(session, owned_banks(principal).where(ExamBank.bank_id == data.bank_id))
-    assign(question, data)
+    assign(question, data, session)
     question.bank = bank
     with write_transaction(session):
         session.flush()
@@ -154,12 +105,22 @@ def generate(data: GenerateData, request: Request, principal: BankUser):
               "单选 choice 必须四个不带字母前缀的字符串选项，答案 A/B/C/D；其他题型 options=null。"
               "题型限定 choice/fill_blank/calculation/experiment。解析详细。化学式使用 $...$ LaTeX。"
               "不要输出与需求无关的信息。")
+    body = {"model": model, "messages": [{"role": "system", "content": prompt},
+            {"role": "user", "content": data.model_dump_json()}], "max_tokens": 3000,
+            "response_format": {"type": "json_object"}}
+    # Current DeepSeek models otherwise spend this output budget on reasoning,
+    # sometimes returning no final question at all (finish_reason=length).
+    if urlsplit(base).hostname == 'api.deepseek.com' and model in ('deepseek-flash', 'deepseek-v4-pro'):
+        body['thinking'] = {'type': 'disabled'}
     try:
         response = httpx.post(base.rstrip("/") + "/chat/completions", headers={"Authorization": f"Bearer {key}"},
-                              json={"model": model, "messages": [{"role": "system", "content": prompt},
-                                    {"role": "user", "content": data.model_dump_json()}], "max_tokens": 3000}, timeout=45)
+                              json=body, timeout=45)
         response.raise_for_status()
-        raw = response.json()["choices"][0]["message"]["content"]
+        choice = response.json()["choices"][0]
+        if choice.get('finish_reason') == 'length':
+            log.warning('question_generation_failed category=output_truncated')
+            raise HTTPException(502, "AI 生成内容被截断，请重新生成")
+        raw = choice["message"]["content"]
         if not isinstance(raw, str):
             raise ValueError("模型返回的 content 必须为字符串")
         raw = raw.strip()
@@ -169,8 +130,18 @@ def generate(data: GenerateData, request: Request, principal: BankUser):
         if draft.question_type != data.question_type or draft.difficulty != data.difficulty:
             raise ValueError("生成题型或难度不匹配")
         draft.knowledge_points = data.knowledge_points
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, ValidationError):
-        raise HTTPException(502, "AI 服务请求失败或返回格式不合规，请重试") from None
+    except httpx.TimeoutException:
+        log.warning('question_generation_failed category=timeout')
+        raise HTTPException(502, "AI 生成超时，请稍后重试") from None
+    except httpx.HTTPStatusError as exc:
+        log.warning('question_generation_failed category=upstream_http status=%s', exc.response.status_code)
+        raise HTTPException(502, "AI 服务暂时无法响应，请稍后重试") from None
+    except httpx.HTTPError:
+        log.warning('question_generation_failed category=connection')
+        raise HTTPException(502, "无法连接 AI 服务，请稍后重试") from None
+    except (ValueError, KeyError, IndexError, TypeError, ValidationError):
+        log.warning('question_generation_failed category=invalid_output')
+        raise HTTPException(502, "AI 返回的题目格式不符合要求，请重新生成") from None
     report = run_audit(draft.content, draft.analysis)
     if report["overall"] == "blocked":
         raise HTTPException(422, "生成题目未通过方程式配平审核，请重新生成")

@@ -1,0 +1,10 @@
+[Unit]
+Description=Weekly ChemAI backup on Sunday at 03:30 Beijing time
+
+[Timer]
+OnCalendar=Sun *-*-* 03:30:00 Asia/Shanghai
+Persistent=true
+Unit=chemai-backup.service
+
+[Install]
+WantedBy=timers.target

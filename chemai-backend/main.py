@@ -11,7 +11,7 @@ from app.auth import AuthSettings, router as auth_router
 from app.database import make_engine, make_session_factory
 from app.middleware.auth import AuthMiddleware
 
-def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None, ocr_worker=None, student_worker=None, parent_worker=None):
+def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worker=True, warning_worker=None, ocr_worker=None, student_worker=None, parent_worker=None, teacher_chat_worker=None):
     if settings is None and engine is None:
         import os
         from dotenv import dotenv_values
@@ -59,9 +59,14 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
         application.state.parent_worker = ParentWorker(application.state.session_factory) if parent_enabled else None
         if application.state.parent_worker:
             application.state.parent_worker.start()
+        from app.services.teacher_chat import Worker as TeacherChatWorker
+        chat_enabled = (engine is None) if teacher_chat_worker is None else teacher_chat_worker
+        application.state.teacher_chat_worker = TeacherChatWorker(application.state.session_factory) if chat_enabled else None
+        if application.state.teacher_chat_worker: application.state.teacher_chat_worker.start()
         try:
             yield
         finally:
+            if application.state.teacher_chat_worker: application.state.teacher_chat_worker.stop()
             if application.state.agent_preview_worker:
                 application.state.agent_preview_worker.stop()
             if application.state.parent_worker:
@@ -82,6 +87,10 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     application = FastAPI(title="ChemAI API", lifespan=lifespan)
     application.add_middleware(AuthMiddleware)
     application.include_router(auth_router)
+    from app.question_assets_api import router as question_assets_router
+    application.include_router(question_assets_router)
+    from app.teacher_chat_api import router as teacher_chat_router
+    application.include_router(teacher_chat_router)
     from app.parent_registration import router as parent_registration_router
     application.include_router(parent_registration_router)
     from app.parent_api import router as parent_router, inbox_router
@@ -131,6 +140,7 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     @application.get("/wrong", include_in_schema=False)
     @application.get("/wrong/training/{session_id:int}", include_in_schema=False)
     @application.get("/diagnosis", include_in_schema=False)
+    @application.get("/teacher/chat", include_in_schema=False)
     @application.get("/workbench", include_in_schema=False)
     def workbench_page():
         if not (frontend / "index.html").is_file():

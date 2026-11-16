@@ -1,5 +1,9 @@
 # ChemAI 项目信息
 
+## 版本与系统回归
+
+发布版本以根目录 `VERSION` 为准，前端 npm 清单及锁文件使用对应三段版本；变化记录见 `CHANGELOG.md`。系统回归、CI 和逐测试 ID 基线的命令及边界见 `chemai-backend/docs/system-testing.md`，共享领域模块边界见 `chemai-backend/docs/module-boundaries.md`。这套确定性检查不代表完整七层 AI 评测或真实供应商质量验收；GitHub 分支保护需由管理员另行配置。
+
 ## 项目定位
 
 ChemAI 是一个化学自适应学习平台，面向教师、学生和家长。
@@ -63,6 +67,8 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 
 ## 答题卡OCR批改进度
 
+化学内容保真修复新增公式证据对齐、历史页离线重建与显式采用、人工框选/表格核对、独立私有插图及题目/快照传递，保留完整结构图而不引入分子结构识别服务。迁移0016、0017仅在隔离库运行，正常业务库及部署服务未自动升级。操作及备份/回滚见 `chemai-backend/docs/ocr-content-fidelity.md`，逐场景验收见 `openspec/changes/fix-chemistry-ocr-content-fidelity/verification.md`。
+
 新增教师 `/ocr-grading`（兼容 `/ocr`、`/ocr/grading`），核心 `app/services/ocr_pipeline.py`，API `/api/ocr`。按最新确认支持MinerU 4.x隔离CLI优先解析PDF、百度doc_analysis图片/逐页兜底及公式识别请求；四题型建议批改、最小试卷配置、学生页组及实际考试时间确认、逐题复核后幂等原子入库、成绩修订审计、诊断/错题/知识掌握/学情联动，另含试卷导入本人题库与三个受限工具的专用Agent确认卡。新增兼容迁移0008，仅在隔离库验收，未升级正常业务库。百度凭证由后端.env读取，不硬编码；缺配置/模型真实报错，不伪造降级或把OCR失败判错。使用、私有文件与部署见 `chemai-backend/docs/ocr-grading.md`；验收见 `openspec/changes/add-answer-sheet-ocr-grading/verification.md`。
 
 ## 学生端六页进度
@@ -93,3 +99,7 @@ Git 仓库已初始化，`.gitignore` 已排除虚拟环境、Python 缓存、`.
 ## Agent Persona 与安全护栏
 
 `chemai-backend/app/agent/personas/` 定义 Student、Teacher、Tutor、Parent 人设，学生仅有高中专用风格；非高中或年级不明使用通用风格。`app/agent/guard.py` 提供请求级工具护栏、危险化学建议及考试代答和隐私保护；新生成内容完整审核后才通过 SSE 分段发布，旧历史仅进行有限本地风险过滤。权限、题源变化和教师确认继续使用既有业务边界。变更不新增数据库迁移，未连接正常业务库或真实模型；有限规则和模型审核不能保证任意自然语言绝对安全。配置、预算、历史及回滚说明见 `chemai-backend/docs/agent-personas-guards.md`，验收范围见 `openspec/changes/add-agent-personas-and-safety-guards/verification.md`。
+
+## 教师聊天 MVP
+
+新增教师 `/teacher/chat` 和 `/api/teacher/chat`，支持化学/教学/日常问答、多轮成功上下文、Markdown/KaTeX、本人持久会话、停止、失败重试和持久SSE。独立worker与0015兼容迁移，不调用教师业务工具。迁移仅用于隔离验收，未自动更新正常库或线上；说明见 `chemai-backend/docs/teacher-chat.md`，验收见 `openspec/changes/add-teacher-chat-mvp/verification.md`。

@@ -1,5 +1,9 @@
 # 答题卡OCR批改与试卷导入
 
+化学公式恢复、原页框选结构图、图片选项/表格核对及历史批次离线重建，见 [化学OCR图文核对](ocr-content-fidelity.md)。
+
+历史批次删除/撤销、实时框选尺寸及公式编辑操作，见[工作台使用说明](ocr-workbench-usability.md)。
+
 教师入口为 `/ocr-grading`，`/ocr`、`/ocr/grading`兼容同一工作台。核心编排为 `app/services/ocr_pipeline.py`，业务API在 `/api/ocr`。仅已审核、有效且当前任教本校化学班级的上传教师可访问材料；学生、家长、其他教师和撤销任教者不能读取原件或结果。
 
 ## 教师操作
@@ -36,6 +40,7 @@ MINERU_TIMEOUT_SECONDS=300
 直接运行uvicorn及根启动脚本均读取后端 `.env`，非空进程环境变量优先；JWT仍需至少32字节随机密钥。OCR、MinerU和LLM能力分别报告，缺配置不阻止应用启动。能力接口不执行付费探测，也不因仅存在可执行程序就宣称MinerU模型就绪。
 
 - 图片使用百度 `doc_analysis`，需为该百度应用开通试卷分析能力；请求手写/印刷混排及公式识别。文本/位置/置信度按真实响应处理，不保证所有手写化学式、结构图和上下标可靠。
+- 百度返回非空 `words_result` 时，以融合行作为正文基底；独立 `formula_result` 仅在区域与文字锚点唯一对应时恢复丢失的公式，不直接叠加所有集合。原行、原公式及完整响应保持不变，恢复值单独保存在版本化派生文档中。融合行没有可靠置信度时仍按未知处理；缺坐标、方向未校准或多候选冲突会保留原文并列出需核对原因，不推测答案或补造符号。
 - PDF先使用隔离的MinerU 4.x CLI，读取 `docvortex.middle` 2.0输出中的真实页号及语义块；缺引擎/模型、超时/失败、空页才转图使用百度。有效MinerU页不重复付费识别，显示实际引擎和兜底原因。
 - MinerU在独立Python环境部署，避免把推理依赖混入FastAPI环境。按[官方安装与模型准备说明](https://opendatalab.github.io/MinerU/quick_start/)安装4.x、准备标准档模型并用合成小PDF验证；配置CLI路径后再启用。首次解析可能下载模型，应在部署准备阶段完成，不将“CLI存在”等同于已完成实际识别测试。
 - 本期未接Paddle、VLM、百度correct_edu、Office/GIF或自动生成参考答案；失败时不会伪造成功或回退字符串比较判主观题。
@@ -50,7 +55,7 @@ MINERU_TIMEOUT_SECONDS=300
 
 ## 状态、事务和学习链路
 
-UploadSession兼容七状态：UPLOADED→PREVIEWING→READY，随后IMPORTING→IMPORTED，或GRADING（完成由任务/结果表达），取消为DISCARDED。错误保存在具体任务，避免再添加文档中互相矛盾的ERROR终态。页面另显示真实汇总状态，不把OCR完成当作正式成绩已入库。
+UploadSession沿用状态：UPLOADED→PREVIEWING→READY，随后IMPORTING→IMPORTED，或GRADING（完成由任务/结果表达），取消为DISCARDED。历史批次逻辑删除标记为DELETED，隐藏普通读取并隔离后续任务；撤销删除不自动重跑任务。错误保存在具体任务，不添加ERROR终态。页面另显示真实汇总状态，不把OCR完成当作正式成绩已入库。
 
 OCRJob存SQLite，状态为pending/running/succeeded/failed/cancelled。生命周期工作器每5秒检查，租约、代次及输入指纹防止并发领取和旧结果覆盖，全进程总在途最多5个；空闲扫描不占写锁。PDFium在有界子进程逐页处理，OCR/模型调用在事务外，运行任务有租约心跳。重启只回收过期运行租约，失败手动重试；取消会隔离迟到结果并停止后续派发，不撤销已正式入库记录。
 
@@ -63,7 +68,10 @@ OCR证据按教师确认的实际 `taken_at` 进入成绩趋势、ZPD、最近�
 | 路径（`/api/ocr`下） | 操作 |
 | --- | --- |
 | `/capabilities`、`/batches`、`/batches/{id}` | 真实能力、上传、分页历史及批次详情 |
+| `DELETE /batches/{id}`、`POST /batches/{id}/restore` | 带当前revision删除或撤销删除；保留正式题目、插图及成绩 |
 | `/files/{id}/content`、`/pages/{id}/preview`、`/pages/{id}/evidence` | 私有原件、预览和只读原始证据 |
+| `/pages/{id}/document`、`/content-rebuild`、`/content-adopt` | 读取派生文档、预览与采用已有证据恢复；后两项路径同属 `/pages/{id}` |
+| `/pages/{id}/regions`、`/pages/{id}/extract` | 保存区域及主动按当前图文提取；裁剪/独立资产入口见图文核对说明 |
 | `/batches/{id}/recognize`、`/batches/{id}/retry`、`/batches/{id}/cancel` | 显式识别、失败重试、取消 |
 | `/papers`、`/papers/{id}/configuration`、`/batches/{id}/grouping` | 最小试卷及学生页组 |
 | `/sheets/{id}/answers/{draft_id}`、`/batches/{id}/grade`、`/batches/{id}/publish` | 逐题复核、建议批改与正式发布 |

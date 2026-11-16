@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {parse,compileScript} from '@vue/compiler-sfc'
 import * as Vue from 'vue'
-import {render} from '../src/formula.js'
+import {render,renderOCR} from '../src/formula.js'
 
 export async function mountOCR(api,options={}){
  const listeners={},win={addEventListener:(n,f)=>listeners[n]=f,removeEventListener:n=>delete listeners[n],confirm:()=>true}
@@ -10,10 +10,10 @@ export async function mountOCR(api,options={}){
  const revoked=[],url={createObjectURL:()=>`blob:ocr-${++timerId}`,revokeObjectURL:value=>revoked.push(value)}
  const {descriptor}=parse(readFileSync(new URL('../src/OCRWorkbench.vue',import.meta.url),'utf8'))
  let code=compileScript(descriptor,{id:'ocr-test',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
- code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','return')
+ code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','const QuestionVisuals={render:()=>null},OCRRegionEditor={render:()=>null};return')
  const stub={render:()=>Vue.h('div',{class:'question-editor-stub'})}
- const component=new Function('Vue','OCRQuestionFields','render','window','location','history','URL','setTimeout','clearTimeout',code)(
-  {...Vue,vModelText:{beforeMount:(e,{value})=>e.props.value=value,beforeUpdate:(e,{value})=>e.props.value=value},vModelSelect:{},vModelCheckbox:{}},stub,render,win,location,history,url,
+ const component=new Function('Vue','OCRQuestionFields','render','renderOCR','window','location','history','URL','setTimeout','clearTimeout',code)(
+  {...Vue,vModelText:{beforeMount:(e,{value})=>e.props.value=value,beforeUpdate:(e,{value})=>e.props.value=value},vModelSelect:{},vModelCheckbox:{}},stub,render,renderOCR,win,location,history,url,
   (fn,ms)=>{const id=++timerId;timers.set(id,{fn,ms});return id},id=>timers.delete(id))
  const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
  const detach=e=>{if(e.parent){const c=e.parent.children;c.splice(c.indexOf(e),1);e.parent=null}}

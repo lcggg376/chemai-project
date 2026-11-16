@@ -112,7 +112,7 @@ def test_audit_exception_fails_closed(client,monkeypatch,ai):
     h=login(client);data=save_data(client,h)
     saved=client.post('/api/workbench/questions',headers=h,json=data).json()
     def fail(*args): raise RuntimeError('internal test error')
-    monkeypatch.setattr('app.workbench.audit_question',fail)
+    monkeypatch.setattr('app.services.question_authoring.audit_question',fail)
     assert client.post('/api/workbench/audit',headers=h,json=draft()).status_code==503
     assert client.post('/api/workbench/questions',headers=h,json=data).status_code==503
     assert client.put('/api/workbench/questions/'+str(saved['question_id']),headers=h,json={**data,'content':'should rollback'}).status_code==503

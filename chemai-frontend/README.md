@@ -14,6 +14,8 @@ Vue 3 + Vite，出题入口 `/workbench`，题库管理入口 `/exam-banks`；Fa
 
 题库管理地址为 `http://127.0.0.1:8001/exam-banks`，也可从工作台侧栏进入。
 
+教师基础聊天地址为 `http://127.0.0.1:8001/teacher/chat`，可从“AI聊天”进入。新建对话和最近对话整合在主侧栏，窄屏通过导航按钮展开；支持化学及日常问答、连续追问、Markdown/KaTeX、历史恢复、停止与失败重试。聊天不执行题库、学情、OCR或发布操作，使用和迁移说明见[教师聊天说明](../chemai-backend/docs/teacher-chat.md)。
+
 已有业务库运行启动脚本前请先停服并做一致备份；新增 `0002` 兼容迁移会修复既有唯一约束重名，步骤及回退说明见后端 README。本次开发未自动升级业务库。
 
 新增 `0003` 将旧题库回填为文件夹成员关系，保留题目标识、来源、审核、时间及业务引用。出现多文件夹、未分类、分享、人工排序或新元数据后，旧模型无法无损表示时会拒绝降级，恢复旧应用应使用升级前备份。
@@ -42,7 +44,9 @@ $env:LLM_MODEL = '你的模型名称'
 .\start-workbench.ps1
 ```
 
-后端读取 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`；由启动脚本将本地 `.env` 导入环境。直接运行 uvicorn 不会自动加载 `.env`。缺少配置返回 503，页面显示提示，手动出题仍可用。超时 45 秒；模型响应必须通过 Pydantic 校验。AI 结果仅是浏览器内存中的草稿，不写库；教师修改、审核并确认后才入库。服务器签发的限时草稿凭据用于标记 AI 来源，客户端不能直接指定来源或审核状态。
+后端读取 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`；由启动脚本将本地 `.env` 导入环境。直接运行默认应用的 uvicorn 也会读取后端 `.env`，已有非空进程环境变量优先。缺少配置返回 503，页面显示提示，手动出题仍可用。超时 45 秒；模型响应必须通过 Pydantic 校验。AI 结果仅是浏览器内存中的草稿，不写库；教师修改、审核并确认后才入库。服务器签发的限时草稿凭据用于标记 AI 来源，客户端不能直接指定来源或审核状态。
+
+AI 草稿生成后默认显示排版效果；点击“修改题目”，再编辑具体字段，修改时可实时查看公式效果。OCR 历史批次删除/撤销和框选操作见[工作台使用说明](../chemai-backend/docs/ocr-workbench-usability.md)，本地真实出题排查见[故障记录](../chemai-backend/docs/authoring-generation-fix.md)。
 
 ## 交付范围与审核边界
 
@@ -79,7 +83,7 @@ python -m pytest -q
 
 `/diagnosis` 支持教师班级/考试/学生选择、学生本人报告、自动进度、文字等价知识热力图、四类证据、建议推荐、配置复核与历史。学生登录后仅显示诊断导航。后端完整判分记录是完成登记的前置条件；使用与隔离演示见 [诊断说明](../chemai-backend/docs/diagnosis.md)。
 
-在项目工具环境运行 `node --test tests/*.test.js` 与 `npm run build` 验证。
+在项目根目录加载 `. .\.tools\env.ps1` 后，运行 `npm --prefix chemai-frontend test` 与 `npm --prefix chemai-frontend run build` 验证。三角色共享请求处理、工作台历史恢复及授权列表状态均有回归测试；后端全量、逐测试 ID 门禁及 CI 命令见[系统回归与 CI](../chemai-backend/docs/system-testing.md)。
 
 
 答题卡批改入口 `/ocr-grading`，兼容 `/ocr` 和 `/ocr/grading`。OCR工作台按需加载，提供照片/PDF上传、原页与修正、最小试卷、页组、逐题复核、题库导入及专用对话。API沿用认证客户端，FormData由浏览器设置multipart边界，私有预览带Authorization后转blob，离开释放URL。409冲突保留本地输入，可读取服务器内容核对后明确采用版本再重试。部署配置与隔离演示见 `../chemai-backend/docs/ocr-grading.md`。

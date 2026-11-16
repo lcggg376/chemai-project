@@ -20,6 +20,9 @@ from .services.student_evidence import identity, report
 from .services.student_tasks import event, attachment_path
 from .services.diagnosis import write_transaction, digest
 
+from .services.event_stream import event_cursor
+from .services.student_visibility import visible_tool, visible_run_source, legacy_unsafe_text
+
 router = APIRouter(prefix='/api/student', tags=['学生学习服务'])
 
 
@@ -70,55 +73,6 @@ def conversation_guard(db, user, ident):
     if obj.deleted:
         raise HTTPException(404, '对话不存在')
     return obj
-
-
-def visible_tool(db, user, name, result, *, legacy=False):
-    if not result:
-        return {}
-    from .agent.tools.content_registry import visible
-    from .agent.tools.content_access import StudentContext
-    value = visible(StudentContext(db, user, None), name, result.get('result'))
-    if legacy and name in ('chemistry_tutor', 'explain_concept', 'simulate_experiment', 'draw_molecule',
-                            'step_by_step_solve', 'check_answer', 'summarize_session', 'weekly_digest', 'web_search'):
-        from .agent.guard import obviously_unsafe
-        if obviously_unsafe({'guidance': result.get('guidance'), 'result': value}):
-            value = None
-    if value is not None:
-        from .agent.tools.student import observation_current
-        try:
-            if not observation_current(db, user, name, value):
-                value = None
-        except HTTPException:
-            value = None
-    return result if value is not None else {'status': 'forbidden', 'title': result.get('title', name),
-        'guidance': '原结果的依据或授权已变化，请重新查询', 'result': {}}
-
-
-def visible_run_source(db, user, run):
-    """Recheck the actual sources before replaying generated assistant text."""
-    from .agent.context import resolve
-    from .student_models import StudentToolInvocation
-    try:
-        reference = (run.payload or {}).get('learning_context')
-        if reference:
-            resolve(db, user, reference)
-        legacy = run.state not in ('pending', 'running') and not (run.result or {}).get('policy_version')
-        for call in db.scalars(select(StudentToolInvocation).where(StudentToolInvocation.run_id == run.run_id)):
-            if call.result and call.result.get('result'):
-                if visible_tool(db, user, call.name, call.result, legacy=legacy).get('status') == 'forbidden':
-                    return False
-        return True
-    except HTTPException:
-        return False
-
-
-def legacy_unsafe_text(db, run):
-    from .agent.guard import obviously_unsafe
-    if (run.result or {}).get('policy_version'):
-        return False
-    text = db.scalar(select(StudentMessage.text).where(StudentMessage.run_id == run.run_id,
-                                                        StudentMessage.role == 'assistant')) or ''
-    return obviously_unsafe(text)
 
 
 @router.get('/conversations/{conversation_id}')
@@ -203,17 +157,6 @@ def cancel(run_id: PositiveID, db: DB, user: User):
             run.state = 'cancelled'
             event(db, run, 'done', {'state': 'cancelled'})
     return run_info(run)
-
-
-def event_cursor(request, after):
-    raw = request.headers.get('last-event-id')
-    if after < 0 or after > 2**31-1:
-        raise HTTPException(422, '事件序号无效')
-    if raw is not None:
-        if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or int(raw) > 2**31-1:
-            raise HTTPException(422, '事件序号无效')
-        after = max(after, int(raw))
-    return after
 
 
 @router.get('/chat-runs/{run_id}/events')
