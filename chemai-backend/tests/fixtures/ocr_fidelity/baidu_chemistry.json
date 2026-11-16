@@ -1,0 +1,1349 @@
+{
+  "size": [
+    1191,
+    1684
+  ],
+  "raw": {
+    "words_result": [
+      {
+        "type": "print",
+        "location": {
+          "top": 158,
+          "left": 188,
+          "width": 487,
+          "height": 17
+        },
+        "words": "1.中华传统技艺,凸显人民智慧。下列选项所涉及材料的主要成分属于合金的是"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 195,
+          "left": 222,
+          "width": 29,
+          "height": 14
+        },
+        "words": "剪纸"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 197,
+          "left": 542,
+          "width": 67,
+          "height": 18
+        },
+        "words": "中医针灸"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 218,
+          "left": 318,
+          "width": 39,
+          "height": 19
+        },
+        "words": "篆刻"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 230,
+          "left": 419,
+          "width": 54,
+          "height": 12
+        },
+        "words": "活字印刷术"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 349,
+          "left": 196,
+          "width": 69,
+          "height": 15
+        },
+        "words": "A.纸哪吒"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 349,
+          "left": 300,
+          "width": 67,
+          "height": 15
+        },
+        "words": "B.石印章"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 349,
+          "left": 394,
+          "width": 67,
+          "height": 15
+        },
+        "words": "C.木活字"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 349,
+          "left": 521,
+          "width": 81,
+          "height": 15
+        },
+        "words": "D.不锈钢针"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 417,
+          "left": 188,
+          "width": 33,
+          "height": 14
+        },
+        "words": "A A"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 417,
+          "left": 347,
+          "width": 28,
+          "height": 13
+        },
+        "words": "B.B"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 416,
+          "left": 505,
+          "width": 29,
+          "height": 14
+        },
+        "words": "C.C"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 417,
+          "left": 665,
+          "width": 29,
+          "height": 13
+        },
+        "words": "D.D"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 460,
+          "left": 191,
+          "width": 627,
+          "height": 17
+        },
+        "words": "2.在法拉第发现苯200周年之际,我国科学家首次制备了以金属M为中心的多烯环配合物。该配合物具"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 491,
+          "left": 193,
+          "width": 327,
+          "height": 17
+        },
+        "words": "有芳香性,其多烯环结构(如图)形似梅花。 该多烯环上"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 574,
+          "left": 244,
+          "width": 25,
+          "height": 17
+        },
+        "words": "[M]."
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 643,
+          "left": 202,
+          "width": 136,
+          "height": 16
+        },
+        "words": "A.C-H键是共价键"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 643,
+          "left": 529,
+          "width": 122,
+          "height": 16
+        },
+        "words": "B.有8个碳碳双键"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 674,
+          "left": 202,
+          "width": 127,
+          "height": 17
+        },
+        "words": "C.共有16个氢原子"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 674,
+          "left": 529,
+          "width": 137,
+          "height": 16
+        },
+        "words": "D.不能发生取代反应"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 713,
+          "left": 185,
+          "width": 373,
+          "height": 17
+        },
+        "words": "3.现代科技,增强国力,增进民生福祉。下列说法正确的是"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 750,
+          "left": 188,
+          "width": 422,
+          "height": 18
+        },
+        "words": "A.我国科学家首次测得了月球背面月幔水含量lmolHO质量为10g"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 791,
+          "left": 189,
+          "width": 455,
+          "height": 18
+        },
+        "words": "B.利用MoS2成功为金属材料 “重塑金身” , M o S _ { 2 } 中Mo的化合价为+6"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 828,
+          "left": 185,
+          "width": 447,
+          "height": 17
+        },
+        "words": "C.穿上电动机械腿,助力行走不是梦,行走时电池将电能转化为化学能"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 860,
+          "left": 186,
+          "width": 446,
+          "height": 17
+        },
+        "words": "D.沙海养鱼出治沙新路,让沙海沙山变成金山银山,鱼肉富含蛋白质"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 897,
+          "left": 190,
+          "width": 415,
+          "height": 16
+        },
+        "words": "4.劳动创造美好生活。下列对劳动项目涉及的相关化学知识表述错误的是"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 932,
+          "left": 199,
+          "width": 28,
+          "height": 14
+        },
+        "words": "选项"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 932,
+          "left": 239,
+          "width": 51,
+          "height": 15
+        },
+        "words": "劳动项目"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 932,
+          "left": 478,
+          "width": 54,
+          "height": 15
+        },
+        "words": "化学知识"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 976,
+          "left": 197,
+          "width": 14,
+          "height": 14
+        },
+        "words": "A"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 974,
+          "left": 240,
+          "width": 180,
+          "height": 15
+        },
+        "words": "向燃煤中加入生石灰以脱硫减排"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 973,
+          "left": 479,
+          "width": 196,
+          "height": 19
+        },
+        "words": "C a S O _ { 4 } + C O _ { 3 } ^ { 2 - } \\rightleftharpoons C a C O _ { 3 } + S O _ { 4 } ^ { 2 - } "
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1023,
+          "left": 198,
+          "width": 13,
+          "height": 13
+        },
+        "words": "B"
+      },
+      {
+        "type": "handwriting",
+        "location": {
+          "top": 1021,
+          "left": 239,
+          "width": 224,
+          "height": 17
+        },
+        "words": "用BaCl2和盐酸检验粗盐中是否含SO"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1020,
+          "left": 478,
+          "width": 141,
+          "height": 18
+        },
+        "words": "B a ^ { 2 + } + S O _ { 4 } ^ { 2 - } = B a S O _ { 4 } \\downarrow "
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1070,
+          "left": 197,
+          "width": 14,
+          "height": 15
+        },
+        "words": "C"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1070,
+          "left": 239,
+          "width": 162,
+          "height": 16
+        },
+        "words": "使用MgCl2溶液点卤制豆腐"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1069,
+          "left": 487,
+          "width": 114,
+          "height": 16
+        },
+        "words": "MgCl2使蛋白质盐析"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1115,
+          "left": 198,
+          "width": 13,
+          "height": 13
+        },
+        "words": "D"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1114,
+          "left": 239,
+          "width": 181,
+          "height": 15
+        },
+        "words": "用铁粉、 活性炭、 食盐等制暖贴"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1114,
+          "left": 478,
+          "width": 169,
+          "height": 15
+        },
+        "words": "使用时铁粉被氧化,反应放热"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1178,
+          "left": 190,
+          "width": 27,
+          "height": 13
+        },
+        "words": "A.A"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1177,
+          "left": 338,
+          "width": 27,
+          "height": 13
+        },
+        "words": "B.B"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1177,
+          "left": 485,
+          "width": 28,
+          "height": 13
+        },
+        "words": "C.C"
+      },
+      {
+        "type": "print",
+        "location": {
+          "top": 1177,
+          "left": 634,
+          "width": 28,
+          "height": 13
+        },
+        "words": "D.D"
+      }
+    ],
+    "formula_result": [
+      {
+        "form_words": "[ M ]",
+        "form_location": {
+          "top": 575,
+          "left": 242,
+          "width": 27,
+          "height": 17
+        }
+      },
+      {
+        "form_words": "C - H",
+        "form_location": {
+          "top": 643,
+          "left": 225,
+          "width": 38,
+          "height": 15
+        }
+      },
+      {
+        "form_words": "1 m o l H _ { 2 } O",
+        "form_location": {
+          "top": 748,
+          "left": 476,
+          "width": 61,
+          "height": 20
+        }
+      },
+      {
+        "form_words": "1 0 g",
+        "form_location": {
+          "top": 747,
+          "left": 584,
+          "width": 23,
+          "height": 22
+        }
+      },
+      {
+        "form_words": "M o S _ { 2 }",
+        "form_location": {
+          "top": 786,
+          "left": 235,
+          "width": 39,
+          "height": 27
+        }
+      },
+      {
+        "form_words": "M o S _ { 2 }",
+        "form_location": {
+          "top": 790,
+          "left": 474,
+          "width": 39,
+          "height": 20
+        }
+      },
+      {
+        "form_words": "M o",
+        "form_location": {
+          "top": 794,
+          "left": 533,
+          "width": 21,
+          "height": 13
+        }
+      },
+      {
+        "form_words": "C a S O _ { 4 } + C O _ { 3 } ^ { 2 - } \\rightleftharpoons C a C O _ { 3 } + S O _ { 4 } ^ { 2 - }",
+        "form_location": {
+          "top": 972,
+          "left": 479,
+          "width": 196,
+          "height": 19
+        }
+      },
+      {
+        "form_words": "B a C l _ { 2 }",
+        "form_location": {
+          "top": 1021,
+          "left": 255,
+          "width": 35,
+          "height": 17
+        }
+      },
+      {
+        "form_words": "S O _ { 4 } ^ { 2 - }",
+        "form_location": {
+          "top": 1019,
+          "left": 432,
+          "width": 29,
+          "height": 20
+        }
+      },
+      {
+        "form_words": "B a ^ { 2 + } + S O _ { 4 } ^ { 2 - } = B a S O _ { 4 } \\downarrow",
+        "form_location": {
+          "top": 1019,
+          "left": 478,
+          "width": 141,
+          "height": 20
+        }
+      },
+      {
+        "form_words": "M g C l _ { 2 }",
+        "form_location": {
+          "top": 1069,
+          "left": 268,
+          "width": 38,
+          "height": 17
+        }
+      },
+      {
+        "form_words": "M g C l _ { 2 }",
+        "form_location": {
+          "top": 1069,
+          "left": 479,
+          "width": 41,
+          "height": 17
+        }
+      }
+    ],
+    "results": [
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 188,
+            "height": 17,
+            "width": 487,
+            "top": 158
+          },
+          "word": "1.中华传统技艺,凸显人民智慧。下列选项所涉及材料的主要成分属于合金的是",
+          "line_probability": {
+            "min": 0.9781066179,
+            "average": 0.9970642924
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 222,
+            "height": 14,
+            "width": 29,
+            "top": 195
+          },
+          "word": "剪纸",
+          "line_probability": {
+            "min": 0.9985412359,
+            "average": 0.9987008572
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 542,
+            "height": 18,
+            "width": 67,
+            "top": 197
+          },
+          "word": "中医针灸",
+          "line_probability": {
+            "min": 0.9968373775,
+            "average": 0.9988912344
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 318,
+            "height": 19,
+            "width": 39,
+            "top": 218
+          },
+          "word": "篆刻",
+          "line_probability": {
+            "min": 0.9657984972,
+            "average": 0.9825798273
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 419,
+            "height": 12,
+            "width": 54,
+            "top": 230
+          },
+          "word": "活字印刷术",
+          "line_probability": {
+            "min": 0.5884135365,
+            "average": 0.9130920172
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 196,
+            "height": 15,
+            "width": 69,
+            "top": 349
+          },
+          "word": "A.纸哪吒",
+          "line_probability": {
+            "min": 0.699821353,
+            "average": 0.9330960512
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 300,
+            "height": 15,
+            "width": 67,
+            "top": 349
+          },
+          "word": "B.石印章",
+          "line_probability": {
+            "min": 0.9916549921,
+            "average": 0.9956480861
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 394,
+            "height": 15,
+            "width": 67,
+            "top": 349
+          },
+          "word": "C.木活字",
+          "line_probability": {
+            "min": 0.9896942377,
+            "average": 0.9926025271
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 521,
+            "height": 15,
+            "width": 81,
+            "top": 349
+          },
+          "word": "D.不锈钢针",
+          "line_probability": {
+            "min": 0.9786452055,
+            "average": 0.9940060973
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 188,
+            "height": 14,
+            "width": 33,
+            "top": 417
+          },
+          "word": "A A",
+          "line_probability": {
+            "min": 0.9988656044,
+            "average": 0.9989829063
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 347,
+            "height": 13,
+            "width": 28,
+            "top": 417
+          },
+          "word": "B.B",
+          "line_probability": {
+            "min": 0.9504725337,
+            "average": 0.9805548787
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 505,
+            "height": 14,
+            "width": 29,
+            "top": 416
+          },
+          "word": "C.C",
+          "line_probability": {
+            "min": 0.8317155242,
+            "average": 0.9011452794
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 665,
+            "height": 13,
+            "width": 29,
+            "top": 417
+          },
+          "word": "D.D",
+          "line_probability": {
+            "min": 0.9737653732,
+            "average": 0.9892692566
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 191,
+            "height": 17,
+            "width": 627,
+            "top": 460
+          },
+          "word": "2.在法拉第发现苯200周年之际,我国科学家首次制备了以金属M为中心的多烯环配合物。该配合物具",
+          "line_probability": {
+            "min": 0.8640787601,
+            "average": 0.9914131761
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 193,
+            "height": 17,
+            "width": 327,
+            "top": 491
+          },
+          "word": "有芳香性,其多烯环结构(如图)形似梅花。 该多烯环上",
+          "line_probability": {
+            "min": 0.9747974873,
+            "average": 0.9970511794
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 241,
+            "height": 17,
+            "width": 27,
+            "top": 574
+          },
+          "word": "[M].",
+          "line_probability": {
+            "min": 0.645244658,
+            "average": 0.890157938
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 202,
+            "height": 16,
+            "width": 136,
+            "top": 643
+          },
+          "word": "A.C-H键是共价键",
+          "line_probability": {
+            "min": 0.9188359976,
+            "average": 0.9892121553
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 529,
+            "height": 16,
+            "width": 122,
+            "top": 643
+          },
+          "word": "B.有8个碳碳双键",
+          "line_probability": {
+            "min": 0.9943348169,
+            "average": 0.9980716705
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 202,
+            "height": 17,
+            "width": 127,
+            "top": 674
+          },
+          "word": "C.共有16个氢原子",
+          "line_probability": {
+            "min": 0.9704209566,
+            "average": 0.9958420992
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 529,
+            "height": 16,
+            "width": 137,
+            "top": 674
+          },
+          "word": "D.不能发生取代反应",
+          "line_probability": {
+            "min": 0.9677809477,
+            "average": 0.9960414767
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 185,
+            "height": 17,
+            "width": 373,
+            "top": 713
+          },
+          "word": "3.现代科技,增强国力,增进民生福祉。下列说法正确的是",
+          "line_probability": {
+            "min": 0.7994291782,
+            "average": 0.9901019335
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 185,
+            "height": 18,
+            "width": 424,
+            "top": 750
+          },
+          "word": "A.我国科学家首次测得了月球背面月幔水含量lmolHO质量为10g",
+          "line_probability": {
+            "min": 0.9113189578,
+            "average": 0.9933382869
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 185,
+            "height": 18,
+            "width": 459,
+            "top": 791
+          },
+          "word": "B.利用MoS2成功为金属材料 “重塑金身” ,MoS2中Mo的化合价为+6",
+          "line_probability": {
+            "min": 0.8761345148,
+            "average": 0.9907881618
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 185,
+            "height": 17,
+            "width": 447,
+            "top": 828
+          },
+          "word": "C.穿上电动机械腿,助力行走不是梦,行走时电池将电能转化为化学能",
+          "line_probability": {
+            "min": 0.9749960899,
+            "average": 0.9973828793
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 186,
+            "height": 17,
+            "width": 446,
+            "top": 860
+          },
+          "word": "D.沙海养鱼出治沙新路,让沙海沙山变成金山银山,鱼肉富含蛋白质",
+          "line_probability": {
+            "min": 0.9297747016,
+            "average": 0.993721664
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 190,
+            "height": 16,
+            "width": 415,
+            "top": 897
+          },
+          "word": "4.劳动创造美好生活。下列对劳动项目涉及的相关化学知识表述错误的是",
+          "line_probability": {
+            "min": 0.944645524,
+            "average": 0.9970202446
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 199,
+            "height": 14,
+            "width": 28,
+            "top": 932
+          },
+          "word": "选项",
+          "line_probability": {
+            "min": 0.9939972162,
+            "average": 0.9967426658
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 239,
+            "height": 15,
+            "width": 51,
+            "top": 932
+          },
+          "word": "劳动项目",
+          "line_probability": {
+            "min": 0.999073863,
+            "average": 0.9991600513
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 478,
+            "height": 15,
+            "width": 54,
+            "top": 932
+          },
+          "word": "化学知识",
+          "line_probability": {
+            "min": 0.9994189739,
+            "average": 0.9995835423
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 197,
+            "height": 14,
+            "width": 14,
+            "top": 976
+          },
+          "word": "A",
+          "line_probability": {
+            "min": 0.9986091256,
+            "average": 0.9986091256
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 240,
+            "height": 15,
+            "width": 180,
+            "top": 974
+          },
+          "word": "向燃煤中加入生石灰以脱硫减排",
+          "line_probability": {
+            "min": 0.994130075,
+            "average": 0.9987739921
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 480,
+            "height": 19,
+            "width": 195,
+            "top": 973
+          },
+          "word": "CaSO4+Co=CaCO3+So",
+          "line_probability": {
+            "min": 0.4558106065,
+            "average": 0.8553475738
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 198,
+            "height": 13,
+            "width": 13,
+            "top": 1023
+          },
+          "word": "B",
+          "line_probability": {
+            "min": 0.9928358197,
+            "average": 0.9928358197
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "handwriting",
+        "words": {
+          "words_location": {
+            "left": 239,
+            "height": 17,
+            "width": 223,
+            "top": 1021
+          },
+          "word": "用BaCl2和盐酸检验粗盐中是否含SO",
+          "line_probability": {
+            "min": 0.7427398562,
+            "average": 0.9863821268
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 480,
+            "height": 18,
+            "width": 141,
+            "top": 1020
+          },
+          "word": "Ba2++SO =BaSO4↓",
+          "line_probability": {
+            "min": 0.5026779771,
+            "average": 0.9290318489
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 197,
+            "height": 15,
+            "width": 14,
+            "top": 1070
+          },
+          "word": "C",
+          "line_probability": {
+            "min": 0.5886200666,
+            "average": 0.5886200666
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 239,
+            "height": 16,
+            "width": 161,
+            "top": 1070
+          },
+          "word": "使用MgCl2溶液点卤制豆腐",
+          "line_probability": {
+            "min": 0.8220534921,
+            "average": 0.9805563688
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 480,
+            "height": 16,
+            "width": 121,
+            "top": 1069
+          },
+          "word": "MgCl2使蛋白质盐析",
+          "line_probability": {
+            "min": 0.8728163838,
+            "average": 0.9825274944
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 198,
+            "height": 13,
+            "width": 13,
+            "top": 1115
+          },
+          "word": "D",
+          "line_probability": {
+            "min": 0.9953684807,
+            "average": 0.9953684807
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 239,
+            "height": 15,
+            "width": 181,
+            "top": 1114
+          },
+          "word": "用铁粉、 活性炭、 食盐等制暖贴",
+          "line_probability": {
+            "min": 0.9648338556,
+            "average": 0.9968508482
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 478,
+            "height": 15,
+            "width": 169,
+            "top": 1114
+          },
+          "word": "使用时铁粉被氧化,反应放热",
+          "line_probability": {
+            "min": 0.9977244735,
+            "average": 0.9994733334
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 190,
+            "height": 13,
+            "width": 27,
+            "top": 1178
+          },
+          "word": "A.A",
+          "line_probability": {
+            "min": 0.9123596549,
+            "average": 0.9697191715
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 338,
+            "height": 13,
+            "width": 27,
+            "top": 1177
+          },
+          "word": "B.B",
+          "line_probability": {
+            "min": 0.9639917612,
+            "average": 0.9854361415
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 485,
+            "height": 13,
+            "width": 28,
+            "top": 1177
+          },
+          "word": "C.C",
+          "line_probability": {
+            "min": 0.7310139537,
+            "average": 0.8410028815
+          }
+        }
+      },
+      {
+        "chars": [],
+        "words_type": "print",
+        "words": {
+          "words_location": {
+            "left": 634,
+            "height": 13,
+            "width": 28,
+            "top": 1177
+          },
+          "word": "D.D",
+          "line_probability": {
+            "min": 0.9703326225,
+            "average": 0.9872890115
+          }
+        }
+      }
+    ],
+    "img_direction": 0,
+    "layouts_num": 0,
+    "results_num": 45
+  }
+}

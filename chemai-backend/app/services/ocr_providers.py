@@ -93,7 +93,11 @@ class BaiduOCR:
                     code = ('baidu_auth_failed' if error in (100, 110, 111) else 'baidu_rate_limited' if error == 18
                             else 'baidu_quota_exhausted' if error in (17, 19) else 'baidu_api_error')
                     raise ProviderError(code)
-                return self.normalize(raw, size)
+                normalized = self.normalize(raw, size)
+                from .ocr_layout import suggest
+                normalized['content_document'] = suggest(path, normalized['content_document'])
+                normalized['text'] = '\n'.join(b['text'] for b in normalized['content_document']['blocks'])
+                return normalized
             except ProviderError:
                 raise
             except (httpx.TimeoutException, httpx.NetworkError):
@@ -147,7 +151,13 @@ class BaiduOCR:
                               'confidence': confidence, 'type': block.get('words_type', 'unknown')})
         if len(lines) > 2000 or sum(len(x['text']) for x in lines) > 60000:
             raise ProviderError('baidu_response_too_large')
-        return {'text': '\n'.join(x['text'] for x in lines), 'lines': lines,
+        from .ocr_fidelity import derive
+        try:
+            document = derive(raw, lines, size)
+        except ValueError:
+            raise ProviderError('baidu_invalid_response') from None
+        return {'text': '\n'.join(x.text for x in document.blocks), 'lines': lines,
+                'content_document': document.model_dump(mode='json'),
                 'direction': raw.get('img_direction'), 'size': size, 'provider': 'baidu:doc_analysis',
                 'log_id': str(raw.get('log_id', '')), 'needs_review': not lines or
                 any(x['confidence'] is None or x['confidence'] < .85 for x in lines), 'raw': raw}

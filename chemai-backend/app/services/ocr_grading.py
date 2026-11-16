@@ -25,6 +25,8 @@ def question_values(data):
 
 
 def checked_question(db, user, data, confirmed=False, bank_id=None, source='manual'):
+    from .question_visuals import validate_assets
+    validate_assets(db, user.profile_id, data.visual_content.model_dump(mode='json'))
     report = run_audit(data.content, data.analysis)
     if report['overall'] == 'blocked' or report['overall'] == 'warning' and not confirmed:
         raise HTTPException(409, {'message': '题目需修正或人工确认', 'audit_report': report})
@@ -101,7 +103,7 @@ def configure_paper(db, user, data, paper_id=None):
                     question = checked_question(db, user, body.question, body.confirm_review)
                 else:
                     raise HTTPException(422, '请选择已有题目或填写完整题目')
-                snapshot = {k: getattr(question, k) for k in ('content', 'question_type', 'options', 'answer', 'analysis', 'knowledge_points')}
+                snapshot = {k: getattr(question, k) for k in ('visual_content', 'content', 'question_type', 'options', 'answer', 'analysis', 'knowledge_points')}
                 db.add(ExamPaperQuestion(school_id=user.school_id, paper_id=paper.paper_id,
                     question_id=question.question_id, sort_order=position + 1, max_score=body.max_score, snapshot=snapshot))
             db.flush()

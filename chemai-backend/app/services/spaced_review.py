@@ -180,7 +180,7 @@ def source_snapshot(db, wrong):
     if candidates:
         return max(candidates,key=lambda r:r[2])
     question = db.get(Question, wrong.question_id)
-    return {k:getattr(question,k) for k in ('content','options','answer','analysis','difficulty','question_type','knowledge_points')}, None, wrong.created_at
+    return {k:getattr(question,k) for k in ('visual_content','content','options','answer','analysis','difficulty','question_type','knowledge_points')}, None, wrong.created_at
 
 
 def authorized_wrong(db, user, wrong_id, mutate=False):

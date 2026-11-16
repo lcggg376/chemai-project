@@ -441,7 +441,7 @@ def recommendations(session, record, points):
         select(1).select_from(tags).where(tags.c.value.in_(weak)).exists()).order_by(Question.question_id)
     candidates=session.scalars(query).all()
     candidates.sort(key=lambda q:(-len(weak.intersection(q.knowledge_points)),0 if q.difficulty=='easy' else 1,q.question_id))
-    return [{'question_id':q.question_id,'content':q.content,'options':q.options,'difficulty':q.difficulty,
+    return [{'question_id':q.question_id,'content':q.content,'visual_content':q.visual_content,'options':q.options,'difficulty':q.difficulty,
              'knowledge_points':q.knowledge_points,'why':'巩固薄弱知识点：'+'、'.join(sorted(weak.intersection(q.knowledge_points)))} for q in candidates[:6]]
 
 

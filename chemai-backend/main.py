@@ -87,6 +87,8 @@ def create_app(settings=None, engine=None, diagnosis_worker=True, practice_worke
     application = FastAPI(title="ChemAI API", lifespan=lifespan)
     application.add_middleware(AuthMiddleware)
     application.include_router(auth_router)
+    from app.question_assets_api import router as question_assets_router
+    application.include_router(question_assets_router)
     from app.teacher_chat_api import router as teacher_chat_router
     application.include_router(teacher_chat_router)
     from app.parent_registration import router as parent_registration_router

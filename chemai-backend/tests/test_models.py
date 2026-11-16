@@ -4,7 +4,8 @@ from decimal import Decimal
 import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
-from sqlalchemy import inspect, select, text
+from sqlalchemy import inspect, select, text, Table, MetaData
+from sqlalchemy.orm import defer
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from app.database import Base, make_engine, utcnow
@@ -39,8 +40,22 @@ def teaching_data(session):
     bank = ExamBank(school_id=school.school_id, teacher=teacher, name="基础题库")
     session.add(bank)
     session.flush()
-    question = Question(bank=bank, content="水的化学式？", question_type=QuestionType.FILL_BLANK,
-                        answer="H2O", knowledge_points=["化学式"], audit_status=AuditStatus.PASSED)
+    columns = {c['name'] for c in inspect(session.connection()).get_columns('questions')}
+    if 'visual_content' not in columns:
+        # Historical migration fixtures must write the historical schema, rather
+        # than inserting current ORM defaults into a database not upgraded yet.
+        table = Table('questions', MetaData(), autoload_with=session.connection())
+        values = dict(bank_id=bank.bank_id, school_id=school.school_id, teacher_id=teacher.teacher_id,
+                      content='水的化学式？', question_type='fill_blank', answer='H2O', options=None,
+                      analysis=None, knowledge_points=['化学式'], difficulty='medium', source='manual',
+                      audit_status='passed', audit_report=None,
+                      created_at=utcnow(), updated_at=utcnow())
+        ident = session.execute(table.insert().values(**{k: v for k, v in values.items() if k in columns})).inserted_primary_key[0]
+        question = session.scalar(select(Question).options(*[defer(getattr(Question, c.name))
+            for c in Question.__table__.columns if c.name not in columns]).where(Question.question_id == ident))
+    else:
+        question = Question(bank=bank, content="水的化学式？", question_type=QuestionType.FILL_BLANK,
+                            answer="H2O", knowledge_points=["化学式"], audit_status=AuditStatus.PASSED)
     paper = ExamPaper(classroom=classroom, teacher=teacher, name="周测")
     session.add_all([question, paper])
     session.flush()

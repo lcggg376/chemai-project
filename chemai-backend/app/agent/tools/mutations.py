@@ -136,7 +136,7 @@ def confirm(ctx, action_id, data):
                     ids.append(d.question_id)
                     continue
                 q = Question(teacher_id=ctx.user.profile_id, school_id=ctx.user.school_id, source='ai')
-                assign(q, SaveData(**d.data, bank_id=bank.bank_id, confirm_review=data.reviewed_warning))
+                assign(q, SaveData(**d.data, bank_id=bank.bank_id, confirm_review=data.reviewed_warning), ctx.db)
                 ctx.db.add(q)
                 ctx.db.flush()
                 d.question_id = q.question_id

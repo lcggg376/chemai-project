@@ -2,6 +2,7 @@
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .models import Difficulty, QuestionType
+from .ocr_document import VisualContent
 
 Text = Annotated[str, Field(min_length=1, max_length=20000)]
 Tag = Annotated[str, Field(min_length=1, max_length=100)]
@@ -10,6 +11,7 @@ Tag = Annotated[str, Field(min_length=1, max_length=100)]
 class QuestionData(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     content: Text
+    visual_content: VisualContent = Field(default_factory=VisualContent)
     question_type: QuestionType = QuestionType.CHOICE
     options: list[Annotated[str, Field(min_length=1, max_length=3000)]] | None = None
     answer: Text

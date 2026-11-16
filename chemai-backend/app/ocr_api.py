@@ -14,6 +14,13 @@ from .ocr_schemas import (Command, Version, PageEdit, PaperBody, GroupBody, Answ
 from .services import ocr_pipeline as pipeline, ocr_grading as grading, ocr_import as importing
 from .services.ocr_common import batch_guard, sheet_guard, answers, version, transaction, audit
 from .services import ocr_media as media, ocr_providers as providers, diagnosis
+from pydantic import Field
+from fastapi.responses import Response
+from .ocr_document import Region
+
+
+class RegionEdit(Version):
+    regions: list[Region] = Field(max_length=100)
 
 router = APIRouter(prefix='/api/ocr', tags=['答题卡OCR批改'])
 
@@ -80,7 +87,8 @@ def batch_info(db, batch):
                   for f in db.scalars(select(OCRFile).where(OCRFile.batch_id == batch.batch_id).order_by(OCRFile.position))],
         'pages': [{'page_id': p.page_id, 'file_id': p.file_id, 'number': p.number, 'preview_ready': bool(p.preview_key),
             'text': p.text, 'revision': p.revision, 'provider': p.provider, 'needs_review': p.needs_review,
-            'fallback_reason': p.fallback_reason, 'geometry': p.geometry, 'extracted': p.extracted}
+            'fallback_reason': p.fallback_reason, 'geometry': p.geometry, 'extracted': p.extracted,
+            'content_document': p.content_document}
             for p in db.scalars(select(OCRPage).where(OCRPage.batch_id == batch.batch_id).order_by(OCRPage.file_id, OCRPage.number))],
         'jobs': [{'job_id': j.job_id, 'kind': j.kind, 'state': j.state, 'page_id': j.page_id, 'file_id': j.file_id,
                   'sheet_id': j.sheet_id, 'error': j.error_code, 'attempts': j.attempts} for j in jobs],
@@ -105,7 +113,8 @@ def batches(db: DB, user: BankUser, offset: Offset = 0, limit: Limit = 20):
     from .models import TeacherClassSubject
     classes = select(TeacherClassSubject.class_id).where(TeacherClassSubject.teacher_id == user.profile_id,
         TeacherClassSubject.school_id == user.school_id, TeacherClassSubject.subject == '化学')
-    query = select(OCRBatch).where(OCRBatch.account_id == user.account_id, OCRBatch.class_id.in_(classes))
+    query = select(OCRBatch).where(OCRBatch.account_id == user.account_id, OCRBatch.class_id.in_(classes),
+                                   OCRBatch.session_state != 'DELETED')
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(OCRBatch.batch_id.desc()).offset(offset).limit(limit))
     return {'items': [{'batch_id': b.batch_id, 'purpose': b.purpose, 'created_at': b.created_at,
@@ -114,6 +123,17 @@ def batches(db: DB, user: BankUser, offset: Offset = 0, limit: Limit = 20):
 
 @router.get('/batches/{batch_id}')
 def batch(batch_id: PositiveID, db: DB, user: BankUser):
+    return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.delete('/batches/{batch_id}')
+def delete_batch(batch_id: PositiveID, data: Version, db: DB, user: BankUser):
+    return pipeline.delete_batch(db, user, batch_id, data)
+
+
+@router.post('/batches/{batch_id}/restore')
+def restore_batch(batch_id: PositiveID, data: Version, db: DB, user: BankUser):
+    pipeline.restore_batch(db, user, batch_id, data)
     return batch_info(db, batch_guard(db, user, batch_id))
 
 
@@ -152,6 +172,59 @@ def evidence(page_id: PositiveID, db: DB, user: BankUser, offset: Offset = 0, li
 def edit_page(page_id: PositiveID, data: PageEdit, db: DB, user: BankUser):
     batch_id = pipeline.edit_page(db, user, page_id, data)
     return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.get('/pages/{page_id}/content-rebuild')
+def rebuild_content(page_id: PositiveID, db: DB, user: BankUser):
+    from .services.ocr_documents import rebuild
+    return rebuild(db, user, page_id)
+
+
+@router.get('/pages/{page_id}/document')
+def page_document(page_id: PositiveID, db: DB, user: BankUser):
+    from .services.ocr_documents import page_guard
+    page = page_guard(db, user, page_id)
+    return {'revision': page.revision, 'text': page.text, 'content_document': page.content_document,
+            'geometry': page.geometry}
+
+
+@router.put('/pages/{page_id}/regions')
+def regions(page_id: PositiveID, data: RegionEdit, db: DB, user: BankUser):
+    from .services.ocr_regions import save_regions
+    batch_id = save_regions(db, user, page_id, data.revision, data.regions)
+    return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.get('/pages/{page_id}/regions/{region_id}/preview')
+def region_preview(page_id: PositiveID, region_id: str, db: DB, user: BankUser):
+    from .services.ocr_regions import crop
+    return Response(crop(db, user, page_id, region_id), media_type='image/png',
+                    headers={'Cache-Control': 'no-store'})
+
+
+@router.post('/pages/{page_id}/regions/{region_id}/asset')
+def region_asset(page_id: PositiveID, region_id: str, data: Version, db: DB, user: BankUser):
+    from .services.question_visuals import create
+    return {'asset_id': create(db, user, page_id, region_id, data.revision)}
+
+
+@router.post('/pages/{page_id}/content-adopt')
+def adopt_content(page_id: PositiveID, data: Version, db: DB, user: BankUser):
+    from .services.ocr_documents import adopt
+    batch_id = adopt(db, user, page_id, data.revision)
+    return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.post('/pages/{page_id}/extract')
+def extract_page(page_id: PositiveID, data: Version, db: DB, user: BankUser):
+    from .services.ocr_documents import page_guard
+    with transaction(db):
+        page = page_guard(db, user, page_id, data.revision)
+        current = batch_guard(db, user, page.batch_id, True)
+        if not page.text.strip() or not page.preview_key:
+            raise HTTPException(409, '请先准备原页和识别文字')
+        pipeline.enqueue(db, current, 'extract', f'page:{page_id}', {'revision': page.revision}, page_id=page_id)
+    return batch_info(db, batch_guard(db, user, current.batch_id))
 
 
 @router.post('/batches/{batch_id}/recognize')

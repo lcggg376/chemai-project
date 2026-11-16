@@ -7,10 +7,11 @@ In-place mutations of an already loaded JSON object are deliberately unsupported
 from typing import Annotated, Literal
 
 from pydantic import (
-    AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, model_validator,
+    AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter, model_validator, model_serializer,
 )
 from sqlalchemy import JSON
 from sqlalchemy.types import TypeDecorator
+from .ocr_document import VisualContent
 
 Probability = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
 NonNegativeInt = Annotated[int, Field(ge=0, strict=True)]
@@ -103,11 +104,19 @@ class LearningPlan(Schema):
 
 class QuestionSnapshot(Schema):
     content: str
+    visual_content: VisualContent = Field(default_factory=VisualContent)
     question_type: Literal["choice", "fill_blank", "calculation", "experiment"]
     options: list[Option] | None
     answer: str
     analysis: str | None
     knowledge_points: list[str]
+
+    @model_serializer(mode='wrap')
+    def preserve_legacy_snapshot_shape(self, handler):
+        result = handler(self)
+        if 'visual_content' not in self.model_fields_set:
+            result.pop('visual_content', None)
+        return result
 
 
 class SchemaJSON(TypeDecorator):

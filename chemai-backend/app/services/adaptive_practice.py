@@ -231,7 +231,7 @@ def candidates(db, obj, params):
 
 def add_item(db, obj, question, params, origin):
     position = (db.scalar(select(func.max(PracticeItem.position)).where(PracticeItem.session_id == obj.session_id)) or 0) + 1
-    snapshot = {k: getattr(question, k) for k in ('content', 'question_type', 'options', 'answer', 'analysis', 'difficulty', 'knowledge_points')}
+    snapshot = {k: getattr(question, k) for k in ('visual_content', 'content', 'question_type', 'options', 'answer', 'analysis', 'difficulty', 'knowledge_points')}
     reason = {**params, 'origin': origin, 'actual_difficulty': question.difficulty,
               'fallback': question.difficulty != params['difficulty']}
     if reason['knowledge_point'] not in question.knowledge_points:
@@ -393,6 +393,8 @@ def submit(db, obj, item, data):
 
 def question_from_draft(db, obj, raw, report):
     data = QuestionData.model_validate(raw)
+    from .question_visuals import validate_assets
+    validate_assets(db, obj.teacher_id, data.visual_content)
     question = Question(teacher_id=obj.teacher_id, school_id=obj.school_id, source='ai',
         **data.model_dump(exclude={'options'}), options=[{'label': l, 'text': v} for l, v in zip('ABCD', data.options)] if data.options else None,
         audit_status=report['overall'], audit_report=report)
@@ -516,6 +518,8 @@ def process_job(factory, job_id):
         raw, model = call_model(kind, payload)
         if kind == 'generate':
             draft = QuestionData.model_validate(raw)
+            if draft.visual_content.blocks:
+                raise ValueError('纯文本命题不能生成插图资源引用')
             if draft.question_type != payload['question_type'] or draft.difficulty != payload['difficulty']:
                 raise ValueError('生成题型或难度不匹配')
             if payload.get('variant_source'):

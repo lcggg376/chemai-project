@@ -95,6 +95,7 @@ class DraftEdit(Version):
     label: str = Field(default='', max_length=50)
     data: dict
     source_page_ids: list[ID] = Field(default_factory=list, max_length=100)
+    replace_visuals_from_sources: bool = False
 
 
 class ImportItem(Body):

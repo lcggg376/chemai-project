@@ -54,6 +54,7 @@ class OCRPage(Base):
     needs_review: Mapped[bool] = mapped_column(Boolean, default=True)
     fallback_reason: Mapped[str | None] = mapped_column(String(200))
     extracted: Mapped[dict | None] = mapped_column(JSON)
+    content_document: Mapped[dict | None] = mapped_column(JSON)
 
 
 class OCREvidence(Base):

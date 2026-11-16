@@ -1,8 +1,10 @@
 """Teacher-owned question authoring. Generated results are transient drafts."""
 import json
+import logging
 import os
 import time
 from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Response, Request
@@ -18,11 +20,12 @@ from .models import Question, ExamBank, ExamBankQuestion, Difficulty, QuestionTy
 from .banks import owned_questions, filter_questions, add_members, write_transaction
 
 router = APIRouter(prefix="/api/workbench", tags=["出题工作台"])
+log = logging.getLogger(__name__)
 
 
 def info(q):
     return {key: getattr(q, key) for key in (
-        "question_id", "bank_id", "content", "question_type", "options", "answer", "analysis",
+        "question_id", "bank_id", "visual_content", "content", "question_type", "options", "answer", "analysis",
         "knowledge_points", "difficulty", "source", "audit_status", "audit_report", "created_at", "updated_at")}
 
 
@@ -65,7 +68,7 @@ def create(data: SaveData, request: Request, session: DB, principal: BankUser):
             question.source = "ai"
         except (JWTError, KeyError, ValueError):
             raise HTTPException(422, "AI 草稿凭据无效或已过期，请重新生成") from None
-    assign(question, data)
+    assign(question, data, session)
     with write_transaction(session):
         session.add(question)
     return info(question)
@@ -75,7 +78,7 @@ def create(data: SaveData, request: Request, session: DB, principal: BankUser):
 def update(question_id: PositiveID, data: SaveData, session: DB, principal: BankUser):
     question = find(session, owned_questions(principal).where(Question.question_id == question_id))
     bank = find(session, owned_banks(principal).where(ExamBank.bank_id == data.bank_id))
-    assign(question, data)
+    assign(question, data, session)
     question.bank = bank
     with write_transaction(session):
         session.flush()
@@ -102,12 +105,22 @@ def generate(data: GenerateData, request: Request, principal: BankUser):
               "单选 choice 必须四个不带字母前缀的字符串选项，答案 A/B/C/D；其他题型 options=null。"
               "题型限定 choice/fill_blank/calculation/experiment。解析详细。化学式使用 $...$ LaTeX。"
               "不要输出与需求无关的信息。")
+    body = {"model": model, "messages": [{"role": "system", "content": prompt},
+            {"role": "user", "content": data.model_dump_json()}], "max_tokens": 3000,
+            "response_format": {"type": "json_object"}}
+    # Current DeepSeek models otherwise spend this output budget on reasoning,
+    # sometimes returning no final question at all (finish_reason=length).
+    if urlsplit(base).hostname == 'api.deepseek.com' and model in ('deepseek-flash', 'deepseek-v4-pro'):
+        body['thinking'] = {'type': 'disabled'}
     try:
         response = httpx.post(base.rstrip("/") + "/chat/completions", headers={"Authorization": f"Bearer {key}"},
-                              json={"model": model, "messages": [{"role": "system", "content": prompt},
-                                    {"role": "user", "content": data.model_dump_json()}], "max_tokens": 3000}, timeout=45)
+                              json=body, timeout=45)
         response.raise_for_status()
-        raw = response.json()["choices"][0]["message"]["content"]
+        choice = response.json()["choices"][0]
+        if choice.get('finish_reason') == 'length':
+            log.warning('question_generation_failed category=output_truncated')
+            raise HTTPException(502, "AI 生成内容被截断，请重新生成")
+        raw = choice["message"]["content"]
         if not isinstance(raw, str):
             raise ValueError("模型返回的 content 必须为字符串")
         raw = raw.strip()
@@ -117,8 +130,18 @@ def generate(data: GenerateData, request: Request, principal: BankUser):
         if draft.question_type != data.question_type or draft.difficulty != data.difficulty:
             raise ValueError("生成题型或难度不匹配")
         draft.knowledge_points = data.knowledge_points
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, ValidationError):
-        raise HTTPException(502, "AI 服务请求失败或返回格式不合规，请重试") from None
+    except httpx.TimeoutException:
+        log.warning('question_generation_failed category=timeout')
+        raise HTTPException(502, "AI 生成超时，请稍后重试") from None
+    except httpx.HTTPStatusError as exc:
+        log.warning('question_generation_failed category=upstream_http status=%s', exc.response.status_code)
+        raise HTTPException(502, "AI 服务暂时无法响应，请稍后重试") from None
+    except httpx.HTTPError:
+        log.warning('question_generation_failed category=connection')
+        raise HTTPException(502, "无法连接 AI 服务，请稍后重试") from None
+    except (ValueError, KeyError, IndexError, TypeError, ValidationError):
+        log.warning('question_generation_failed category=invalid_output')
+        raise HTTPException(502, "AI 返回的题目格式不符合要求，请重新生成") from None
     report = run_audit(draft.content, draft.analysis)
     if report["overall"] == "blocked":
         raise HTTPException(422, "生成题目未通过方程式配平审核，请重新生成")

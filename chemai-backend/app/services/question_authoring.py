@@ -12,8 +12,16 @@ def run_audit(content, analysis):
 
 
 
-def assign(question, data):
+def assign(question, data, db=None):
+    if data.visual_content.blocks:
+        from .question_visuals import validate_assets
+        if db is None:
+            raise HTTPException(404, '插图资源无法验证')
+        with db.no_autoflush:
+            validate_assets(db, question.teacher_id, data.visual_content.model_dump(mode='json'))
     for key, value in data.model_dump(exclude={"bank_id", "confirm_review", "draft_token"}).items():
+        if key == 'visual_content' and key not in data.model_fields_set and question.question_id is not None:
+            continue
         if key == "options" and value:
             value = [{"label": label, "text": text} for label, text in zip("ABCD", value)]
         setattr(question, key, value)
