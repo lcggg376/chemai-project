@@ -1,3 +1,4 @@
+import {questionOptionsComponent} from './question-options-harness.js'
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
@@ -7,8 +8,8 @@ import * as Vue from 'vue'
 async function mount(api,role='student'){
  const {descriptor}=parse(readFileSync(new URL('../src/DiagnosisWorkbench.vue',import.meta.url),'utf8'))
  let code=compileScript(descriptor,{id:'diagnosis-test',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
- code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','const QuestionVisuals={render:()=>null};return')
- const component=new Function('Vue','render','vDialogFocus',code)({...Vue,vModelText:{beforeMount:(e,{value})=>e.props.value=value,beforeUpdate:(e,{value})=>e.props.value=value},vModelSelect:{}},s=>s,{})
+ code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,s)=>`const {${s.replace(/\s+as\s+/g,':')}}=Vue`).replace(/import[^\n]+from[^\n]+/g,'').replace('export default','const QuestionVisuals={render:()=>null};const QuestionOptions=questionOptionsComponent(Vue,QuestionVisuals);return')
+ const component=new Function('questionOptionsComponent','Vue','render','vDialogFocus',code)(questionOptionsComponent,{...Vue,vModelText:{beforeMount:(e,{value})=>e.props.value=value,beforeUpdate:(e,{value})=>e.props.value=value},vModelSelect:{}},s=>s,{})
  const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
  const detach=e=>{if(e.parent){const c=e.parent.children;c.splice(c.indexOf(e),1);e.parent=null}}
  const renderer=Vue.createRenderer({createElement:t=>node(t),createText:t=>node('#text',t),createComment:t=>node('#comment',t),setText:(e,t)=>e.text=t,setElementText:(e,t)=>{e.text=t;e.children=[]},patchProp:(e,k,p,n)=>e.props[k]=n,insert:(e,p,a)=>{detach(e);e.parent=p;const i=a?p.children.indexOf(a):-1;if(i<0)p.children.push(e);else p.children.splice(i,0,e)},remove:detach,parentNode:e=>e.parent,nextSibling:e=>e.parent?.children[e.parent.children.indexOf(e)+1]})

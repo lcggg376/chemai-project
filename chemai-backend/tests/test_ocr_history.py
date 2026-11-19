@@ -58,3 +58,32 @@ def test_deleting_published_batch_preserves_exam_and_questions(client,engine,see
     with Session(engine) as db:
         assert db.get(ExamRecord,record) is not None
         assert db.query(Question).count()==question_count
+
+
+def test_history_purpose_filter_counts_and_paginates_after_authorization(client, seeded):
+    headers = login(client)
+    ids = {'answer_sheet': [], 'question_paper': []}
+    for purpose in ('answer_sheet', 'question_paper', 'answer_sheet', 'question_paper', 'answer_sheet'):
+        result = upload(client, headers, seeded, purpose=purpose, reprocess='true')
+        assert result.status_code == 201, result.text
+        ids[purpose].append(result.json()['batch_id'])
+    # Another teacher's batch must not affect either the items or filtered count.
+    other = upload(client, login(client, 'teacher2'), {'class': seeded['school2class']}, purpose='question_paper')
+    assert other.status_code == 201
+    assert client.get('/api/ocr/batches', headers=headers).json()['total'] == 5
+    for purpose, expected in ids.items():
+        response = client.get(f'/api/ocr/batches?purpose={purpose}&offset=1&limit=1', headers=headers)
+        assert response.status_code == 200
+        data = response.json()
+        assert data['total'] == len(expected)
+        assert [b['batch_id'] for b in data['items']] == list(reversed(expected))[1:2]
+        assert all(b['purpose'] == purpose for b in data['items'])
+        assert client.get(f'/api/ocr/batches?purpose={purpose}&offset=99', headers=headers).json() == {'items': [], 'total': len(expected)}
+    assert client.get('/api/ocr/batches?purpose=invalid', headers=headers).status_code == 422
+    assert client.get('/api/ocr/batches?purpose=question_paper', headers=login(client, 'student')).status_code == 403
+    assert client.get('/api/ocr/batches?purpose=question_paper', headers=login(client, 'colleague')).json()['total'] == 0
+    identity = ids['question_paper'][0]
+    batch = get_batch(client, headers, identity)
+    assert remove(client, headers, identity, batch['revision']).status_code == 200
+    assert client.get('/api/ocr/batches?purpose=question_paper', headers=headers).json()['total'] == 1
+    assert client.get('/api/ocr/batches?purpose=answer_sheet', headers=headers).json()['total'] == 3

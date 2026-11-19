@@ -21,7 +21,7 @@ test('OCR reload retains batch/sheet and fetches a protected blob preview',async
 test('question paper opens at one-question review and identifies missing required fields',async()=>{
  const data=makeBatch();data.purpose='question_paper';data.sheets=[]
  data.drafts=[{draft_id:1,revision:1,label:'1',data:{content:'题干',question_type:'choice',options:['A项','B项','C项','D项'],answer:'',knowledge_points:[]},sources:[{page_id:1,snippet:'源文',origin:'extracted'}],imports:[],audit:null}]
- const calls=[];const ui=await mountOCR(async(p,o)=>{calls.push([p,o]);return p==='/ocr/batches/1'?data:base(p)},{search:'?batch=1'})
+ const calls=[];const ui=await mountOCR(async(p,o)=>{calls.push([p,o]);return p==='/ocr/batches/1'?data:base(p)},{pathname:'/workbench',search:'?mode=ocr&batch=1',props:{initialPurpose:'question_paper',embedded:true}})
  try{
   assert.ok(ui.button('检查题目，准备入库').props.disabled)
   assert.match(ui.text(ui.root),/还需补齐：标准答案、知识点/)
@@ -35,7 +35,7 @@ test('question paper opens at one-question review and identifies missing require
 test('cross-page continuation notice opens the exact source page without changing content',async()=>{
  const data=makeBatch();data.purpose='question_paper';data.sheets=[]
  data.pages.push({...data.pages[0],page_id:2,number:1,text:'上一题解析续文',extracted:{notes:['本页开头可能是上一题续文，请核对并合并解析。']}})
- const calls=[];const ui=await mountOCR(async(p,o)=>{calls.push([p,o]);return p==='/ocr/batches/1'?data:base(p)},{search:'?batch=1'})
+ const calls=[];const ui=await mountOCR(async(p,o)=>{calls.push([p,o]);return p==='/ocr/batches/1'?data:base(p)},{pathname:'/workbench',search:'?mode=ocr&batch=1',props:{initialPurpose:'question_paper',embedded:true}})
  try{
   assert.match(ui.text(ui.root),/第2页：本页开头可能是上一题续文/)
   await ui.button('查看该页').props.onClick();await ui.flush()
@@ -132,5 +132,118 @@ test('an ambiguous formula candidate requires an explicit current-text selection
   ui.button('用此候选').props.onClick();await ui.flush()
   assert.equal(text.props.value,'水是$H_{2}O$')
   assert.match(ui.all(e=>e.props.innerHTML)[0].props.innerHTML,/katex/)
+ }finally{ui.unmount()}
+})
+
+
+test('embedded paper upload preserves the workbench route and uses question-paper purpose',async()=>{
+ const data=makeBatch();data.purpose='question_paper';data.sheets=[]
+ let uploadedPurpose
+ const ui=await mountOCR(async(p,o)=>{
+  if(p==='/ocr/batches'&&o?.method==='POST'){uploadedPurpose=o.body.get('purpose');return {batch_id:1}}
+  return p==='/ocr/batches/1'?data:base(p)
+ },{pathname:'/workbench',search:'?mode=ocr',props:{initialPurpose:'question_paper',embedded:true}})
+ try{
+  assert.match(ui.text(ui.root),/点击选择或拖入试卷/)
+  assert.doesNotMatch(ui.text(ui.root),/材料用途/)
+  const input=ui.all(e=>e.type==='input'&&e.props.type==='file')[0]
+  input.props.onChange({target:{files:[new File(['test'],'paper.png',{type:'image/png'})]}});await ui.flush()
+  await ui.button('上传并准备预览').props.onClick();await ui.flush()
+  assert.equal(uploadedPurpose,'question_paper')
+  assert.equal(ui.location.pathname,'/workbench')
+  assert.equal(new URLSearchParams(ui.location.search).get('mode'),'ocr')
+  assert.equal(new URLSearchParams(ui.location.search).get('batch'),'1')
+  ui.button('新建上传').props.onClick();await ui.flush()
+  assert.equal(ui.location.pathname,'/workbench')
+  assert.equal(ui.location.search,'?mode=ocr')
+  assert.match(ui.text(ui.root),/点击选择或拖入试卷/)
+ }finally{ui.unmount()}
+})
+
+test('embedded OCR refuses navigation without losing the workbench route or source edits',async()=>{
+ const data=makeBatch();data.purpose='question_paper';data.sheets=[]
+ const ui=await mountOCR(async p=>p==='/ocr/batches/1'?data:base(p),{
+  pathname:'/workbench',search:'?mode=ocr&batch=1',props:{initialPurpose:'question_paper',embedded:true}
+ })
+ try{
+  ui.button('编辑识别文字').props.onClick();await ui.flush()
+  const input=ui.all(e=>e.type==='textarea')[0]
+  input.props['onUpdate:modelValue']('正在修改的题干');input.props.onInput();await ui.flush()
+  ui.win.confirm=()=>false
+  let prevented=false
+  ui.location.pathname='/exam-banks';ui.location.search=''
+  ui.listeners['practice-navigation']({preventDefault(){prevented=true}});await ui.flush()
+  assert.equal(prevented,true)
+  assert.equal(ui.location.pathname,'/workbench')
+  assert.equal(new URLSearchParams(ui.location.search).get('mode'),'ocr')
+  assert.equal(new URLSearchParams(ui.location.search).get('batch'),'1')
+  assert.equal(input.props.value,'正在修改的题干')
+ }finally{ui.unmount()}
+})
+
+test('grading entry has one fixed upload purpose and requests only answer-sheet history pages',async()=>{
+ const calls=[];let uploadedPurpose
+ const ui=await mountOCR(async(p,o)=>{
+  calls.push([p,o])
+  if(p.startsWith('/ocr/batches?'))return {items:[],total:41}
+  if(p==='/ocr/batches'&&o?.method==='POST'){uploadedPurpose=o.body.get('purpose');return {batch_id:1}}
+  return base(p)
+ })
+ try{
+  assert.doesNotMatch(ui.text(ui.root),/材料用途|试卷导入题库/)
+  assert.match(ui.text(ui.root),/上传与批改记录/)
+  await ui.button('下一页批次').props.onClick();await ui.flush()
+  assert.ok(calls.some(([p])=>p==='/ocr/batches?offset=20&limit=20&purpose=answer_sheet'))
+  const input=ui.all(e=>e.type==='input'&&e.props.type==='file')[0]
+  input.props.onChange({target:{files:[new File(['test'],'answer.png',{type:'image/png'})]}});await ui.flush()
+  await ui.button('上传并准备预览').props.onClick();await ui.flush()
+  assert.equal(uploadedPurpose,'answer_sheet')
+ }finally{ui.unmount()}
+})
+
+test('paper-import history uses its own purpose filter and matching total',async()=>{
+ const calls=[]
+ const ui=await mountOCR(async(p,o)=>{
+  calls.push([p,o])
+  if(p.startsWith('/ocr/batches?'))return {items:[{batch_id:2,purpose:'question_paper',created_at:'2026-11-01T00:00:00Z'}],total:1}
+  return base(p)
+ },{pathname:'/workbench',search:'?mode=ocr',props:{initialPurpose:'question_paper',embedded:true}})
+ try{
+  assert.ok(calls.some(([p])=>p==='/ocr/batches?offset=0&limit=20&purpose=question_paper'))
+  assert.match(ui.text(ui.root),/试卷导入记录/)
+  assert.match(ui.text(ui.root),/共1批/)
+  assert.equal(ui.button('下一页批次').props.disabled,true)
+ }finally{ui.unmount()}
+})
+
+test('legacy paper deep link redirects to the import workspace and preserves question source',async()=>{
+ const data=makeBatch();data.purpose='question_paper';data.sheets=[]
+ const calls=[]
+ const ui=await mountOCR(async(p,o)=>{
+  calls.push([p,o])
+  if(p==='/ocr/questions/12/source')return {batch_id:1,draft_id:8}
+  return p==='/ocr/batches/1'?data:base(p)
+ },{search:'?question_id=12'})
+ try{
+  assert.deepEqual(ui.redirects,['/workbench?mode=ocr&batch=1&question_id=12'])
+  assert.equal(ui.button('开始识别'),undefined)
+  assert.ok(calls.every(([,o])=>!o?.method||o.method==='GET'))
+ }finally{ui.unmount()}
+})
+
+test('answer-sheet deep link in import workspace redirects back to grading with its sheet',async()=>{
+ const ui=await mountOCR(async p=>base(p),{pathname:'/workbench',search:'?mode=ocr&batch=1&sheet=1',props:{initialPurpose:'question_paper',embedded:true}})
+ try{
+  assert.deepEqual(ui.redirects,['/ocr-grading?batch=1&sheet=1'])
+  assert.equal(ui.button('开始识别'),undefined)
+ }finally{ui.unmount()}
+})
+
+test('a rejected cross-purpose deep link never redirects or exposes batch content',async()=>{
+ const ui=await mountOCR(async p=>{if(p==='/ocr/batches/1')throw Object.assign(Error('无权访问'),{status:404});return base(p)},{search:'?batch=1'})
+ try{
+  assert.deepEqual(ui.redirects,[])
+  assert.match(ui.text(ui.root),/无权访问/)
+  assert.equal(ui.button('开始识别'),undefined)
  }finally{ui.unmount()}
 })

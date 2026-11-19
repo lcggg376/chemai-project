@@ -15,6 +15,39 @@ test('student dashboard deep link redirects to the student diagnosis route',asyn
 })
 function apiBase(path){if(path==='/dashboard/classes')return {items:[{class_id:1,name:'班一'},{class_id:2,name:'班二'}]};if(path.includes('/heatmap'))return {items:[],knowledge_points:[],total:0};if(path.includes('/trend'))return {items:[]};return panel(path.includes('/2')?2:1)}
 
+test('empty analytics groups unavailable analyses into compact rows and keeps trend refresh',async()=>{
+ const empty={...panel(1),overview:{total_students:0,exam_count:0,attention_count:0,recent_exam_avg:null,source_mastery:{sample_count:0,score_rate:null,accuracy:null}},knowledge_points:[],low_score_students:[]}
+ let trendReads=0
+ const ui=await mountDashboard('AnalyticsWorkbench',{api:async path=>{
+  if(path.endsWith('/trend')){trendReads++;return {items:[]}}
+  return path.includes('/class/1?')?empty:apiBase(path)
+ }})
+ try{
+  const summary=ui.all(e=>e.props.class==='analysis-status-summary')
+  assert.equal(summary.length,1)
+  assert.equal(ui.all(e=>e.type==='dt').length,4)
+  assert.equal(ui.all(e=>String(e.props.class).includes('dashboard-analysis-grid')).length,0)
+  assert.equal(ui.all(e=>String(e.props.class).includes('dashboard-attention')).length,0)
+  assert.match(ui.text(summary[0]),/配置班级名单/)
+  assert.match(ui.text(ui.root),/得分率 未覆盖/)
+  assert.match(ui.text(ui.root),/学生 × 知识点得分率热力图/)
+  await ui.button('刷新趋势').props.onClick();await ui.flush()
+  assert.equal(trendReads,2)
+  assert.equal(ui.all(e=>e.type==='dt').length,4)
+ }finally{ui.unmount()}
+})
+
+test('available analyses keep charts and student actions while missing analyses stay compact',async()=>{
+ const ui=await mountDashboard('AnalyticsWorkbench',{api:async path=>apiBase(path)})
+ try{
+  assert.equal(ui.all(e=>String(e.props.class).includes('dashboard-knowledge')).length,1)
+  assert.equal(ui.all(e=>String(e.props.class).includes('dashboard-attention')).length,1)
+  assert.deepEqual(ui.all(e=>e.type==='dt').map(ui.text),['考试趋势','四类障碍'])
+  ui.button('学生1 · 需关注').props.onClick();await ui.flush()
+  assert.match(ui.location.search,/student_id=1/)
+ }finally{ui.unmount()}
+})
+
 test('dashboard shows real score rates and excludes a late previous class response',async()=>{
  let release
  const ui=await mountDashboard('AnalyticsWorkbench',{api:async path=>path.includes('/class/2?')?new Promise(r=>release=r):apiBase(path)})

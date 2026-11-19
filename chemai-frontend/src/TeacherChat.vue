@@ -4,12 +4,17 @@ import {renderChat} from './formula.js'
 import {readStudentStream} from './studentStream.js'
 const props=defineProps({api:Function})
 const emit=defineEmits(['navigate'])
-const root='/teacher/chat',items=ref([]),more=ref(null),conversation=ref(null),text=ref(''),error=ref(''),phase=ref(''),busy=ref(false),historyLoaded=ref(false),historyError=ref(''),feed=ref(null)
+const root='/teacher/chat',items=ref([]),more=ref(null),conversation=ref(null),text=ref(''),error=ref(''),phase=ref(''),busy=ref(false),historyLoaded=ref(false),historyError=ref(''),feed=ref(null),composerInput=ref(null)
 const states={queued:'正在准备回答',running:'正在回答',succeeded:'回答已完成',failed:'回答失败',cancelled:'回答已停止',interrupted:'回答已中断'}
 const current=computed(()=>conversation.value?.latest),active=computed(()=>['queued','running'].includes(current.value?.state))
 let alive=true,version=0,controller=null,key=crypto.randomUUID(),createKey=crypto.randomUUID(),retryKey=crypto.randomUUID()
 const drafts=new Map()
-watch(text,()=>{if(!busy.value)key=crypto.randomUUID()})
+watch(text,async()=>{
+ if(!busy.value)key=crypto.randomUUID()
+ await nextTick()
+ const input=composerInput.value
+ if(input){input.style.height='auto';input.style.height=Math.min(input.scrollHeight,120)+'px'}
+})
 async function histories(append=false){try{const data=await props.api(root+'/conversations'+(append&&more.value?'?cursor='+encodeURIComponent(more.value):''));if(!alive)return;items.value=append?[...items.value,...data.items]:data.items;more.value=data.next_cursor;historyLoaded.value=true;historyError.value=''}catch(e){if(alive)historyError.value=e.message}}
 function location(id){const url='/teacher/chat'+(id?'?conversation='+id:'');window.history.replaceState({...window.history.state,tab:'chat'},'',url)}
 async function open(id,updateURL=true){
@@ -79,18 +84,47 @@ onBeforeUnmount(()=>{alive=false;version++;controller?.abort();drafts.clear();wi
   <div v-if="!conversation?.messages.length" class="teacher-chat-welcome"><h2>从一个问题开始。</h2><p>讨论化学、备课思路，或聊聊日常问题。</p></div>
   <article v-for="m in conversation?.messages||[]" :key="m.message_id" :class="['teacher-chat-message',m.role]">
    <small>{{m.role==='user'?'你':'AI助手 · 内容供参考'}}</small><div class="formula-text" v-html="renderChat(m.text)"></div>
-   <p v-if="m.role==='assistant'" class="muted small">{{states[conversation.runs.find(r=>r.answer_id===m.message_id)?.state]}}</p>
+   <p v-if="m.role==='assistant'&&['failed','cancelled','interrupted'].includes(conversation.runs.find(r=>r.answer_id===m.message_id)?.state)" class="muted small">{{states[conversation.runs.find(r=>r.answer_id===m.message_id)?.state]}}</p>
   </article>
  </div>
+ <div class="teacher-chat-composer">
  <p role="status">{{active?(phase||states[current.state]):states[current?.state]}}</p>
  <p v-if="error||current?.error" class="error" role="alert">{{error||current.error}} <button v-if="active" class="secondary" @click="open(conversation.conversation_id)">重新连接</button><button v-else-if="['failed','interrupted'].includes(current?.state)" :disabled="busy" @click="retry">重试回答</button></p>
- <form @submit.prevent="send"><label>你的问题<textarea v-model="text" :disabled="busy" maxlength="4000" rows="3" placeholder="例如：如何向高一学生解释氧化还原？" @keydown.ctrl.enter.prevent="send"></textarea></label><div class="teacher-chat-send"><small>{{text.length}} / 4000 · Ctrl+Enter 发送</small><button v-if="active" type="button" class="secondary" @click="stop">停止回答</button><button v-else class="primary" :disabled="busy||!text.trim()">{{busy?'正在发送…':'发送'}}</button></div></form>
+ <form @submit.prevent="send"><label><span class="composer-label">你的问题</span><textarea ref="composerInput" v-model="text" :disabled="busy" maxlength="4000" rows="1" placeholder="输入你的问题，一起聊聊化学与教学…" @keydown.ctrl.enter.prevent="send"></textarea></label><button v-if="active" type="button" class="secondary" @click="stop">停止回答</button><button v-else class="primary" :disabled="busy||!text.trim()">{{busy?'正在发送…':'发送'}}</button></form>
+ <small class="composer-hint">{{text.length}} / 4000 · Ctrl+Enter 发送</small>
+ </div>
  </div>
 </section>
 </template>
 
 <style scoped>
-.teacher-chat{height:100%;min-height:0;display:flex;justify-content:center}.teacher-chat-main{width:100%;min-width:0;display:flex;flex-direction:column;min-height:0}.teacher-chat-feed{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:24px max(24px,calc((100% - 820px)/2))}.teacher-chat-message{padding:20px 24px;margin:16px 0;border-radius:12px;background:#e0f2f1;min-width:0}.teacher-chat-message.user{background:white;border:1px solid #0021471c;margin-left:12%}.teacher-chat-message small{display:block;color:#567076;margin-bottom:8px}.teacher-chat-message .formula-text{white-space:normal}.teacher-chat-welcome{padding:14vh 0 40px;color:#002147}.teacher-chat-welcome h2{font-size:30px;margin-bottom:12px}.teacher-chat-welcome p{color:#6b7280}.teacher-chat-main>p,.teacher-chat-main>form{width:calc(100% - 48px);max-width:820px;align-self:center;flex-shrink:0}.teacher-chat-main>p{min-height:18px;margin:0 0 8px;font-size:12px}.teacher-chat-main>form{background:white;border:1px solid #00214725;border-radius:12px;padding:14px 16px 10px;margin-bottom:22px;box-shadow:0 4px 20px #00214706}.teacher-chat-main textarea{border:0;box-shadow:none;padding:6px 0;resize:none;min-height:66px;max-height:180px}.teacher-chat-main label{font-size:12px;color:#6b7280}.teacher-chat-send{display:flex;align-items:center;justify-content:space-between;gap:12px}.teacher-chat-send small{font-size:11px;color:#6b7280}.teacher-chat-send button{padding:9px 18px}.teacher-chat-message :deep(table){display:block;max-width:100%;overflow-x:auto;border-collapse:collapse}.teacher-chat-message :deep(td),.teacher-chat-message :deep(th){border:1px solid #b9cccf;padding:6px 10px}.teacher-chat-message :deep(pre){white-space:pre-wrap;overflow-wrap:anywhere}.teacher-chat-message :deep(p+p){margin-top:.8em}.teacher-chat-message :deep(ul),.teacher-chat-message :deep(ol){padding-left:22px}
+.teacher-chat{height:100%;min-height:0;display:flex}
+.teacher-chat-main{width:100%;min-width:0;display:flex;flex-direction:column;min-height:0}
+.teacher-chat-feed{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:20px 32px 24px;scrollbar-gutter:stable}
+.teacher-chat-message{width:fit-content;max-width:min(88%,960px);min-width:0;padding:14px 18px;margin:0 0 20px;border-radius:12px;background:#e0f2f1;overflow-wrap:anywhere}
+.teacher-chat-message.user{max-width:min(76%,680px);background:white;border:1px solid #0021471c;margin-left:auto}
+.teacher-chat-message small{display:block;font-size:11px;color:#567076;margin-bottom:6px}
+.teacher-chat-message .formula-text{white-space:normal;min-width:0;line-height:1.8}
+.teacher-chat-message>.small{margin-top:8px}
+.teacher-chat-welcome{max-width:760px;margin:0 auto;padding:clamp(40px,14vh,150px) 0 40px;color:#002147}
+.teacher-chat-welcome h2{font-size:30px;margin-bottom:12px}
+.teacher-chat-welcome p{color:#6b7280}
+.teacher-chat-composer{flex-shrink:0;padding:0 32px 12px;overflow-y:auto;scrollbar-gutter:stable}
+.teacher-chat-composer>p{min-height:18px;margin:0 0 6px;font-size:12px;color:#6b7280}
+.teacher-chat-composer>p.error{color:#b43c28;padding:10px 12px}
+.teacher-chat-composer>form{display:flex;align-items:flex-end;gap:14px;background:white;border:1px solid #00214725;border-radius:12px;padding:10px 12px 10px 16px;box-shadow:0 4px 20px #00214706}
+.teacher-chat-composer>form:focus-within{border-color:#00214770}
+.teacher-chat-composer textarea{border:0;box-shadow:none;padding:6px 0;resize:none;min-height:36px;max-height:120px;line-height:24px;font-size:14px;margin:0;overflow-y:auto;display:block}
+.teacher-chat-composer label{flex:1;min-width:0;font-size:12px;color:#6b7280}
+.teacher-chat-composer form>button{flex-shrink:0;padding:9px 18px;min-height:36px}
+.composer-label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.composer-hint{display:block;font-size:11px;color:#6b7280;margin-top:6px}
+.teacher-chat-message :deep(table){display:block;max-width:100%;overflow-x:auto;border-collapse:collapse;margin:12px 0}
+.teacher-chat-message :deep(td),.teacher-chat-message :deep(th){border:1px solid #b9cccf;padding:6px 10px}
+.teacher-chat-message :deep(pre){max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.teacher-chat-message :deep(.katex-display){max-width:100%;overflow-x:auto;overflow-y:hidden;padding:2px 0}
+.teacher-chat-message :deep(p+p){margin-top:.8em}
+.teacher-chat-message :deep(ul),.teacher-chat-message :deep(ol){padding-left:22px}
 .teacher-chat-sidebar-content{display:flex;flex-direction:column;min-height:0;height:100%;color:#ffffffb3}.teacher-new-chat{display:flex;align-items:center;gap:10px;flex-shrink:0;background:#ffffff0c;border:1px solid #ffffff26;color:#fff;border-radius:8px;width:100%;padding:10px 12px;text-align:left;font-size:13px}.teacher-new-chat:hover{background:#ffffff18}.teacher-history-heading{font-size:11px;margin:18px 12px 8px;color:#ffffff70}.teacher-chat-history{overflow:auto;min-height:0;scrollbar-width:thin;scrollbar-color:#ffffff30 transparent}.teacher-chat-history>button{display:block;width:100%;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:10px 12px;border-radius:8px;background:transparent;color:#ffffffb3;font-size:12px;margin:2px 0}.teacher-chat-history>button:hover{background:#ffffff0c;color:white}.teacher-chat-history>button[aria-current]{background:#ffffff12;color:white}.teacher-chat-history>p{font-size:12px;padding:10px 12px}.teacher-chat-history>p button{background:none;color:white;text-decoration:underline}
-@media(max-width:767px){.teacher-chat-feed{padding:16px}.teacher-chat-message{padding:16px;margin:12px 0}.teacher-chat-message.user{margin-left:6%}.teacher-chat-main>p,.teacher-chat-main>form{width:calc(100% - 32px)}.teacher-chat-main>form{margin-bottom:12px}.teacher-chat-welcome h2{font-size:26px}}
+@media(max-width:767px){.teacher-chat-feed{padding:16px;scrollbar-gutter:auto}.teacher-chat-message{max-width:95%;padding:12px 14px;margin-bottom:16px}.teacher-chat-message.user{max-width:88%;margin-left:auto}.teacher-chat-composer{padding:0 16px 12px;scrollbar-gutter:auto}.teacher-chat-composer>form{gap:8px;padding:8px 10px 8px 12px}.teacher-chat-composer form>button{padding:8px 12px}.teacher-chat-welcome{padding-top:8vh}.teacher-chat-welcome h2{font-size:26px}}
 </style>

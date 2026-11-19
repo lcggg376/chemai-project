@@ -48,13 +48,70 @@ test('question review starts as readable content and opens source fields only on
   assert.equal(ui.all(n=>n.type==='textarea'&&Number(n.props.rows)===4).length,0)
  }finally{ui.unmount()}
 })
-test('table review has one primary image and keeps text alternatives collapsed',async()=>{
+test('a stem table never hides unrelated ordinary choices',async()=>{
  const ui=await mountVisual('OCRQuestionFields',{modelValue:{content:'表格题',question_type:'choice',options:['第一项','第二项','第三项','第四项'],answer:'A',analysis:'',knowledge_points:['化学式'],visual_content:{blocks:[{asset_id:a,slot:'content',kind:'table'}]}},api:async()=>null})
  try{
-  const alternative=ui.all(n=>n.type==='details'&&ui.text(n).includes('图片看不清'))[0]
-  assert.ok(alternative);assert.ok(!alternative.props.open)
-  assert.equal(ui.all(n=>n.props.class==='reading-options').length,0)
+  const options=ui.all(n=>String(n.props.class).split(' ').includes('reading-options'))[0]
+  assert.ok(options)
+  assert.equal(ui.all(n=>n.props.innerHTML==='第一项').length,1)
+  assert.equal(ui.all(n=>n.type==='details'&&ui.text(n).includes('文字选项')).length,0)
  }finally{ui.unmount()}
+})
+
+test('saved table cells are visible with formulas while the original table image stays available',async()=>{
+ const rows=[['溶液','浓度'],['$H_{2}O$','<script>bad()</script>']]
+ const content={blocks:[{asset_id:a,slot:'content',kind:'table',table:{rows},caption:'原表待核对'}]}
+ const before=JSON.stringify(content)
+ const ui=await mountVisual('QuestionVisuals',{content,api:async()=>new Blob(['image'])})
+ try{
+  const table=ui.all(n=>n.type==='table')[0]
+  assert.ok(table)
+  let parent=table.parent
+  while(parent){assert.notEqual(parent.type,'details');parent=parent.parent}
+  assert.equal(ui.all(n=>n.type==='td').length,4)
+  assert.ok(ui.all(n=>n.type==='td'&&n.props.innerHTML?.includes('katex')).length)
+  assert.ok(ui.all(n=>n.type==='td'&&n.props.innerHTML?.includes('&lt;script&gt;')).length)
+  const original=ui.all(n=>n.type==='details')[0]
+  assert.match(ui.text(original),/原表图片/)
+  assert.equal(ui.all(n=>n.type==='img').length,1)
+  assert.equal(JSON.stringify(content),before)
+ }finally{ui.unmount()}
+})
+
+test('stem and option visual blocks render in their own positions without hiding ordinary choice text',async()=>{
+ const content={blocks:[{asset_id:a,slot:'content',kind:'table',table:{rows:[['实验','结果'],['甲','无变化']]}},
+  {asset_id:b,slot:'B',kind:'image'},{asset_id:'c'.repeat(32),slot:'D',kind:'table',table:{rows:[['D项测量'],['12mL']]}}]}
+ const calls=[]
+ const ui=await mountVisual('OCRQuestionFields',{modelValue:{content:'观察实验',question_type:'choice',options:['普通选项A','图示B','普通选项C','表格D'],answer:'',knowledge_points:[],visual_content:content},api:async path=>{calls.push(path);return new Blob(['image'])}},{realVisuals:true})
+ try{
+  assert.deepEqual(calls.sort(),[a,b,'c'.repeat(32)].map(id=>'/question-assets/'+id).sort())
+  const choiceRows=ui.all(n=>String(n.props.class).split(' ').includes('reading-options'))[0].children.filter(n=>n.type==='div')
+  assert.equal(choiceRows.length,4)
+  assert.equal(ui.all(n=>n.type==='img',choiceRows[0]).length,0)
+  assert.equal(ui.all(n=>n.type==='img',choiceRows[1]).length,1)
+  assert.equal(ui.all(n=>n.type==='table',choiceRows[2]).length,0)
+  assert.equal(ui.all(n=>n.type==='table',choiceRows[3]).length,1)
+  assert.equal(ui.all(n=>n.props.innerHTML==='普通选项A').length,1)
+  assert.equal(ui.all(n=>n.props.innerHTML==='普通选项C').length,1)
+ }finally{ui.unmount()}
+})
+
+test('transient image errors leave table evidence readable and retry recovers the source image',async()=>{
+ let failure=true
+ const ui=await mountVisual('QuestionVisuals',{content:{blocks:[{asset_id:a,slot:'content',kind:'table',table:{rows:[['真实单元格']]}}]},api:async()=>{if(failure)throw Error('网络失败');return new Blob(['image'])}})
+ try{
+  assert.equal(ui.all(n=>n.type==='table').length,1)
+  assert.equal(ui.all(n=>n.type==='img').length,0)
+  assert.ok(ui.button('重试图片'))
+  failure=false;await ui.button('重试图片').props.onClick();await ui.flush()
+  assert.equal(ui.all(n=>n.type==='table').length,1)
+  assert.equal(ui.all(n=>n.type==='img').length,1)
+ }finally{ui.unmount()}
+})
+
+test('denied image access clears the related table evidence too',async()=>{
+ const ui=await mountVisual('QuestionVisuals',{content:{blocks:[{asset_id:a,slot:'A',kind:'table',table:{rows:[['需授权表格']]}}]},api:async()=>{throw Object.assign(Error('无权读取'),{status:403})}})
+ try{assert.equal(ui.all(n=>n.type==='table').length,0);assert.equal(ui.all(n=>n.type==='img').length,0);assert.ok(ui.button('重试图片'))}finally{ui.unmount()}
 })
 test('image tools edit a single selected region instead of expanding every coordinate form',async()=>{
  const region=(id,label,width)=>({id,question_label:label,slot:'content',kind:'image',confirmed:true,rect:{left:0,top:0,width,height:100}})

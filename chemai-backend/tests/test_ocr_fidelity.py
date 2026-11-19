@@ -26,7 +26,7 @@ def test_actual_response_restores_formula_without_changing_claims(response):
     result = BaiduOCR.normalize(response['raw'], response['size'])
     assert '1molH_{2}O' in result['text'].replace(' ', '')
     assert '是否含$SO_{4}^{2-}$' in result['text']
-    assert '质量为10g' in result['text']
+    assert '质量为10g' in result['text'].replace('$', '')
     assert '化合价为+6' in result['text']
     assert result['raw'] == response['raw']
 
@@ -295,8 +295,82 @@ def test_complete_formula_keeps_its_actual_text_range():
         [{'text': source, 'location': location}], [300, 100])
     formula = doc.formulas[0]
     assert formula.status == 'complete'
-    assert source[slice(*formula.text_range)] == 'Mo'
+    assert doc.blocks[0].source == source
+    assert doc.blocks[0].text[slice(*formula.text_range)] == '$Mo$'
     assert formula.text_range[0] > source.index('S')
+
+
+def test_complete_provider_formula_is_formatted_before_question_extraction():
+    from app.services.ocr_fidelity import derive
+    location = {'left': 0, 'top': 0, 'width': 500, 'height': 25}
+    formula = 'N a H C O _ { 3 } > N a _ { 2 } C O _ { 3 }'
+    source = 'D.X可为碳,盐的热稳定性: ' + formula
+    doc = derive({'formula_result': [{'form_words': formula, 'form_location': location}]},
+                 [{'text': source, 'location': location}], [600, 100])
+    assert doc.blocks[0].text == 'D.X可为碳,盐的热稳定性: $NaHCO_{3}>Na_{2}CO_{3}$'
+    assert doc.blocks[0].source == source  # Wrong choices remain wrong choices.
+    assert doc.formulas[0].status == 'complete'
+
+
+def test_flow_label_cannot_turn_an_isolated_variable_into_a_molecule():
+    from app.services.ocr_fidelity import derive
+    location = {'left': 0, 'top': 0, 'width': 500, 'height': 25}
+    source = '单质X )氧化物1 氧化物2'
+    doc = derive({'formula_result': [{'form_words': 'X _ { 2 }', 'form_location': location}]},
+                 [{'text': source, 'location': location}], [600, 100])
+    assert doc.blocks[0].text == source
+    assert doc.formulas[0].status == 'needs_review'
+
+
+def test_complete_formula_handles_parentheses_and_does_not_duplicate_delimiters():
+    from app.services.ocr_fidelity import derive
+    location = {'left': 0, 'top': 0, 'width': 500, 'height': 25}
+    for source in ['试剂 K _ { 3 } [ F e ( C N ) _ { 6 } ]', '试剂 $K_{3}[Fe(CN)_{6}]$']:
+        doc = derive({'formula_result': [{'form_words': 'K_{3}[Fe(CN)_{6}]', 'form_location': location}]},
+                     [{'text': source, 'location': location}], [600, 100])
+        assert doc.blocks[0].text == '试剂 $K_{3}[Fe(CN)_{6}]$'
+        assert doc.formulas[0].status == 'complete'
+
+
+@pytest.mark.parametrize(('source', 'formula'), [
+    ('$c(HCl)=0.1$', 'HCl'),
+    ('$SO_{4}^{2-}+Ba^{2+}$', 'SO_{4}^{2-}'),
+    ('$$c(HCl)=0.1$$', 'HCl'),
+    (r'\(c(HCl)=0.1\)', 'HCl'),
+    (r'\[SO_{4}^{2-}+Ba^{2+}\]', 'SO_{4}^{2-}'),
+])
+def test_formula_fragment_inside_existing_math_keeps_the_expression_intact(source, formula):
+    from app.services.ocr_fidelity import derive
+    location = {'left': 0, 'top': 0, 'width': 500, 'height': 25}
+    doc = derive({'formula_result': [{'form_words': formula, 'form_location': location}]},
+                 [{'text': source, 'location': location}], [600, 100])
+    assert doc.blocks[0].text == source
+    assert doc.formulas[0].status == 'needs_review'
+    assert doc.formulas[0].text_range is None
+
+
+@pytest.mark.parametrize('source', ['$ H _ { 2 } O $', '$$ H _ { 2 } O $$'])
+def test_complete_existing_math_preserves_delimiter_type_and_no_nested_wrapping(source):
+    from app.services.ocr_fidelity import derive
+    location = {'left': 0, 'top': 0, 'width': 500, 'height': 25}
+    doc = derive({'formula_result': [{'form_words': 'H_{2}O', 'form_location': location}]},
+                 [{'text': source, 'location': location}], [600, 100])
+    delimiter = '$$' if source.startswith('$$') else '$'
+    assert doc.blocks[0].text == delimiter + 'H_{2}O' + delimiter
+    assert doc.formulas[0].status == 'complete'
+    assert doc.blocks[0].text[slice(*doc.formulas[0].text_range)] == doc.blocks[0].text
+
+
+@pytest.mark.parametrize('source', ['', '中文原文', 'HCl'])
+@pytest.mark.parametrize('formula', ['', ' \t\n'])
+def test_empty_provider_formula_is_reviewable_without_failing_the_page(source, formula):
+    from app.services.ocr_fidelity import derive
+    location = {'left': 0, 'top': 0, 'width': 500, 'height': 25}
+    doc = derive({'formula_result': [{'form_words': formula, 'form_location': location}]},
+                 [{'text': source, 'location': location}], [600, 100])
+    assert doc.blocks[0].text == source
+    assert doc.formulas[0].status == 'needs_review'
+    assert doc.formulas[0].text_range is None
 
 
 # Reuse the isolated application's existing auth and provider-free fixtures.
