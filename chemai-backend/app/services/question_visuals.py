@@ -59,10 +59,11 @@ def validate_assets(db, teacher_id, content):
             page_guard(db, load_principal(db, account_id), asset.page_id)
 
 
-def create(db, user, page_id, region_id, expected, atomic=True):
+def create(db, user, page_id, region_id, expected, atomic=True, *, allow_automatic=False):
     page = page_guard(db, user, page_id, expected)
     region = next((r for r in (page.content_document or {}).get('regions', []) if r['id'] == region_id), None)
-    if not region or not region['confirmed']:
+    from .ocr_layout import automatic_region
+    if not region or not region['confirmed'] and not (allow_automatic and automatic_region(region)):
         raise HTTPException(409, '请先核对并确认图片区域')
     payload = crop(db, user, page_id, region_id)
     checksum = hashlib.sha256(payload).hexdigest()

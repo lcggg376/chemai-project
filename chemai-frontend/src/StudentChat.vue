@@ -71,4 +71,35 @@ onBeforeUnmount(()=>{alive=false;++version;++opening;controller?.abort();clearIn
 <form class="chat-input" @submit.prevent="send"><label class="chat-file">照片<input type="file" accept="image/jpeg,image/png" aria-label="上传题目照片" @change="upload"></label><label class="chat-text">你的问题<textarea v-model="text" maxlength="8000" placeholder="例如：我知道n=m/M，但不确定怎么代入…" rows="2" @keydown.ctrl.enter.prevent="send"></textarea></label><button v-if="active" type="button" class="secondary" @click="stop">停止回答</button><button v-else class="primary" :disabled="busy||!text.trim()||attachment&&!attachmentConfirmed">{{busy?'发送中…':'发送'}}</button></form><p class="muted small">照片仅本人可见；识别文字需先核对。助教不会代替教师批改，输入支持化学式。</p>
 <div v-if="drawer" class="chat-mask" @click.self="closeDrawer" @keydown.esc="closeDrawer"><aside v-dialog-focus="drawerTrigger" ref="drawerElement" role="dialog" aria-modal="true" aria-label="对话历史" tabindex="-1"><button class="secondary" @click="closeDrawer">关闭历史</button><h2>学习中的问题</h2><p v-if="!history.length">还没有历史对话。</p><article v-for="row in history" :key="row.conversation_id"><button class="student-link" @click="open(row.conversation_id)">{{row.title}}</button><button class="text-button" @click="rename(row)">重命名</button><button class="text-button" @click="remove(row)">删除对话</button></article><button v-if="history.length<historyTotal" class="secondary" @click="histories(true)">加载更多对话</button></aside></div>
 </section></template>
-<style scoped>.chat-feed{max-height:62dvh;min-height:260px;overflow:auto;padding:8px 2px}.chat-welcome{padding:24px 0}.chat-welcome h2{font-size:26px;line-height:1.6}.chat-shortcuts{display:flex;flex-wrap:wrap;gap:9px}.chat-shortcuts button{border:1px solid #dbe6e5;background:#fff;border-radius:24px;padding:10px 16px;color:#0d7377}.chat-bubble{border-radius:18px;padding:18px 20px;margin:16px 0;max-width:92%;overflow-wrap:anywhere}.chat-bubble.user{background:#fff;border:1px solid #e5e7eb;margin-left:auto}.chat-bubble.assistant{background:#e0f2f1}.chat-bubble small{display:block;color:#526c6d;margin-bottom:8px}.chat-input{display:flex;align-items:flex-end;gap:10px;background:#fff;padding:14px;border:1px solid #e5e7eb;border-radius:18px}.chat-text{flex:1;min-width:0;font-size:12px}.chat-text textarea{resize:vertical;max-height:160px}.chat-file{font-size:12px;max-width:80px}.chat-file{position:relative;min-height:48px;display:grid;place-items:center;border:1px solid #dbe6e5;border-radius:12px;padding:10px}.chat-file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}.chat-file:focus-within{outline:3px solid #0d7377}.chat-mask{position:fixed;inset:0;background:#00214755;z-index:60}.chat-mask aside{width:min(340px,90vw);height:100%;background:#faf8f5;overflow:auto;padding:20px}.chat-mask article{margin:16px 0}.chat-mask .student-link{width:100%}@media(max-width:430px){.chat-input{gap:6px;padding:10px}.chat-file{max-width:56px}.chat-file input{max-width:56px}.chat-input button{padding:10px}.chat-bubble{max-width:96%}}</style>
+<style scoped>
+.student-chat{min-width:0}
+.chat-feed{max-height:62dvh;min-height:260px;overflow:auto;overscroll-behavior:contain;padding:12px 4px 20px}
+.chat-welcome{max-width:800px;margin:0 auto;padding:28px 0}
+.chat-welcome h2{font-size:26px;line-height:1.6}
+.chat-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.chat-shortcuts button{border:1px solid #dbe6e5;background:#fff;border-radius:24px;padding:9px 14px;color:#0d7377}
+.chat-bubble{width:fit-content;max-width:min(92%,900px);min-width:0;border-radius:12px;padding:14px 18px;margin:0 0 18px;overflow-wrap:anywhere}
+.chat-bubble.user{max-width:min(82%,600px);background:#fff;border:1px solid #e5e7eb;margin-left:auto}
+.chat-bubble.assistant{background:#e0f2f1}
+.chat-bubble small{display:block;font-size:11px;color:#526c6d;margin-bottom:6px}
+.chat-bubble .formula-text{white-space:normal;line-height:1.8}
+.chat-bubble :deep(table){display:block;max-width:100%;overflow:auto;border-collapse:collapse;margin:12px 0}
+.chat-bubble :deep(td),.chat-bubble :deep(th){border:1px solid #b9cccf;padding:6px 10px}
+.chat-bubble :deep(pre){max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}
+.chat-bubble :deep(.katex-display){max-width:100%;overflow-x:auto;overflow-y:hidden;padding:2px 0}
+.chat-bubble :deep(p+p){margin-top:.8em}
+.chat-bubble :deep(ul),.chat-bubble :deep(ol){padding-left:22px}
+.chat-input{display:flex;align-items:flex-end;gap:10px;width:100%;max-width:800px;margin:0 auto;background:#fff;padding:12px 14px;border:1px solid #e5e7eb;border-radius:12px}
+.chat-input:focus-within{border-color:#00214770}
+.chat-text{flex:1;min-width:0;font-size:12px}
+.chat-text textarea{resize:vertical;max-height:160px;min-height:52px;border:0;box-shadow:none;padding:6px 0}
+.chat-file{font-size:12px;max-width:80px;position:relative;min-height:44px;display:grid;place-items:center;border:1px solid #dbe6e5;border-radius:8px;padding:10px}
+.chat-file input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
+.chat-file:focus-within{outline:3px solid #0d7377}
+.chat-input+p{max-width:800px;margin:8px auto 0;line-height:1.6}
+.chat-mask{position:fixed;inset:0;background:#00214755;z-index:60}
+.chat-mask aside{width:min(340px,90vw);height:100%;background:#faf8f5;overflow:auto;padding:20px}
+.chat-mask article{margin:16px 0}
+.chat-mask .student-link{width:100%}
+@media(max-width:430px){.chat-input{gap:6px;padding:10px}.chat-file{max-width:56px}.chat-file input{max-width:56px}.chat-input button{padding:10px}.chat-bubble{max-width:96%;padding:12px 14px}.chat-bubble.user{max-width:90%}.chat-feed{padding-inline:0}.chat-input+p{font-size:11px}}
+</style>

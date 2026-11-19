@@ -35,12 +35,33 @@ def _anchors(source, latex):
     # Match complete formula tokens or their subscript/charge-stripped forms.
     # Never estimate character offsets from image width or invent chemistry.
     flat = compact(latex)
+    if not flat:
+        return []
+    # Locate exact provider formula text before trying lossy OCR variants.
+    # A compact index maps back to actual characters, never estimated pixels.
+    indices = [i for i, char in enumerate(source) if not char.isspace()]
+    joined = ''.join(source[i] for i in indices)
+    exact = []
+    for match in re.finditer(re.escape(flat), joined):
+        before = joined[match.start() - 1:match.start()] if match.start() else ''
+        after = joined[match.end():match.end() + 1]
+        if before and re.fullmatch(r'[A-Za-z0-9_^{\\]', before):
+            continue
+        if after and re.fullmatch(r'[A-Za-z0-9_^}\\]', after):
+            continue
+        exact.append((indices[match.start()], indices[match.end() - 1] + 1))
+    if exact:
+        return exact
     bare = re.sub(r'[_^]\{[^{}]*\}', '', flat)
+    # An isolated variable is not evidence of a missing subscript. In reaction
+    # diagrams OCR can merge X with the O2 label above the following arrow.
+    if re.fullmatch(r'[A-Za-z]', bare) and bare != flat:
+        return []
     variants = {flat, bare, re.sub(r'[_^]\{([^{}]*)\}', r'\1', flat)}
     if bare.startswith('1'):
         variants.add('l' + bare[1:])
     matches = []
-    for token in re.finditer(r'[A-Za-z0-9\\_{}^+\-=.\[\] \t]+', source):
+    for token in re.finditer(r'[A-Za-z0-9\\_{}^+\-=.<>\[\]() \t]+', source):
         text = token.group().strip()
         if compact(text) in variants:
             start = token.start() + len(token.group()) - len(token.group().lstrip())
@@ -49,6 +70,35 @@ def _anchors(source, latex):
     if compact(source).strip('$') == flat:
         return [(0, len(source))]
     return matches
+
+
+def _math_spans(source):
+    """Locate existing delimited expressions without interpreting their TeX."""
+    index = 0
+    while index < len(source):
+        if source.startswith(('\\(', '\\['), index):
+            opening = source[index:index + 2]
+            closing = '\\)' if opening == '\\(' else '\\]'
+        elif source[index] == '\\':
+            index += 2  # Escaped dollar signs are ordinary text.
+            continue
+        elif source[index] == '$':
+            opening = closing = '$$' if source.startswith('$$', index) else '$'
+        else:
+            index += 1
+            continue
+        body_start = index + len(opening)
+        end = source.find(closing, body_start)
+        while end >= 0:
+            preceding = len(source[:end]) - len(source[:end].rstrip('\\'))
+            if preceding % 2 == 0:
+                break
+            end = source.find(closing, end + len(closing))
+        if end < 0:
+            index = body_start
+            continue
+        yield index, body_start, end, end + len(closing), opening, closing
+        index = end + len(closing)
 
 
 def derive(raw, lines, size):
@@ -95,29 +145,35 @@ def derive(raw, lines, size):
         if len(matches) != 1:
             continue
         start, end = matches[0]
-        if compact(block.source[start:end]).strip('$') == latex:
-            candidate.status, candidate.reason = 'complete', ''
-            candidate.text_range = (start, end)
+        enclosing = next((span for span in _math_spans(block.source)
+                          if span[1] <= start and end <= span[2]), None)
+        if enclosing and (enclosing[4] not in ('$', '$$')
+                          or compact(block.source[enclosing[1]:enclosing[2]]) != latex):
+            # A provider may identify just HCl inside $c(HCl)=0.1$.
+            # Preserve the whole existing expression, including its delimiters;
+            # flagging the fragment also prevents readers wrapping it again.
+            candidate.reason = '公式位于已有数学表达式内，保留完整原文待核对'
+            continue
+        candidate.status = 'complete' if compact(block.source[start:end]).strip('$') == latex else 'recovered'
+        candidate.reason = ''
+        if enclosing:
+            start, end = enclosing[0], enclosing[3]
+            replacement = enclosing[4] + candidate.latex + enclosing[5]
         else:
-            plans.append((block, start, end, candidate))
+            replacement = '$' + candidate.latex + '$'
+        plans.append((block, start, end, candidate, replacement))
     # Competing formula detections must never silently overwrite one another.
     for block in blocks:
         changes = [p for p in plans if p[0] is block]
-        for _, start, end, candidate in sorted(changes, key=lambda p: p[1], reverse=True):
+        for _, start, end, candidate, replacement in sorted(changes, key=lambda p: p[1], reverse=True):
             if any(other is not candidate and max(start, a) < min(end, b)
-                   for _, a, b, other in changes):
-                candidate.reason = '同一文字范围对应多个公式'
+                   for _, a, b, other, _ in changes):
+                candidate.status, candidate.reason = 'needs_review', '同一文字范围对应多个公式'
                 continue
-            block.text = block.text[:start] + '$' + candidate.latex + '$' + block.text[end:]
-            candidate.status, candidate.reason = 'recovered', ''
-        for candidate in candidates:
-            if candidate.line_id != block.id or candidate.text_range is None:
-                continue
-            start, end = candidate.text_range
-            applied = [(a, b, other) for _, a, b, other in changes if other.status == 'recovered']
-            if any(max(start, a) < min(end, b) for a, b, _ in applied):
-                candidate.status, candidate.reason, candidate.text_range = 'needs_review', '公式文字范围重叠', None
-                continue
-            offset = sum(len(other.latex) + 2 - (b - a) for a, b, other in applied if b <= start)
-            candidate.text_range = (start + offset, end + offset)
+            block.text = block.text[:start] + replacement + block.text[end:]
+        applied = [(a, b, other, replacement) for _, a, b, other, replacement in changes
+                   if other.status in ('complete', 'recovered')]
+        for start, end, candidate, replacement in applied:
+            offset = sum(len(value) - (b - a) for a, b, _, value in applied if b <= start)
+            candidate.text_range = (start + offset, start + offset + len(replacement))
     return ContentDocument(size=tuple(size), direction=raw.get('img_direction'), blocks=blocks, formulas=candidates)

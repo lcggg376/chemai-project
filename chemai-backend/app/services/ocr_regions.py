@@ -20,7 +20,20 @@ def save_regions(db, user, page_id, expected, regions):
         if not page.preview_key or not geometry.get('size'):
             raise HTTPException(409, '请先准备页面预览')
         doc = ContentDocument(size=tuple(geometry['size']), text_override=page.text).model_dump(mode='json')
-    doc['regions'] = [r.model_dump(mode='json') for r in regions]
+    from .ocr_layout import automatic_region
+    previous = {r['id']: r for r in doc.get('regions', [])}
+    saved = []
+    for region in regions:
+        value = region.model_dump(mode='json')
+        old = previous.get(value['id'])
+        # An adjusted automatic proposal becomes an ordinary teacher region;
+        # it must be confirmed before replacing draft assets. Do not permit a
+        # manually supplied automatic-looking ID to bypass that boundary.
+        if automatic_region(value) and (not old or any(value.get(key) != old.get(key)
+                for key in ('rect', 'question_label', 'slot', 'kind', 'table'))):
+            value['id'] = 'region_' + value['id'].removeprefix('auto_')
+        saved.append(value)
+    doc['regions'] = saved
     try:
         validated = ContentDocument.model_validate(doc)
     except ValidationError:

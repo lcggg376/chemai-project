@@ -13,12 +13,15 @@ const routes=[
 ]
 
 export function workbenchTab(input,state){
- const path=new URL(input,'https://workbench.local').pathname
+ const url=new URL(input,'https://workbench.local')
+ const path=url.pathname
+ if(path==='/workbench'&&['past','exams'].includes(url.searchParams.get('view')))return url.searchParams.get('view')
  const route=routes.find(row=>row.paths.includes(path)||row.prefix&&path.startsWith(row.prefix))
  return route?.tab==='create'||!route?state?.tab==='history'?'history':'create':route.tab
 }
 
 export function workbenchURL(tab,role='teacher'){
+ if(['past','exams'].includes(tab))return '/workbench?view='+tab
  if(tab==='practice'&&role!=='teacher')return '/practice'
  return (routes.find(row=>row.tab===tab)||routes[0]).paths[0]
 }

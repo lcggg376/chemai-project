@@ -72,7 +72,7 @@ def draft_info(db, draft):
 def batch_info(db, batch):
     jobs = list(db.scalars(select(OCRJob).where(OCRJob.batch_id == batch.batch_id).order_by(OCRJob.job_id)))
     active = any(j.state in ('pending', 'running') for j in jobs)
-    failed = any(j.state == 'failed' for j in jobs)
+    failed = any(j.state == 'failed' and j.generation == batch.generation for j in jobs)
     sheets = [sheet_info(db, s) for s in db.scalars(select(OCRSheet).where(OCRSheet.batch_id == batch.batch_id).order_by(OCRSheet.sheet_id))]
     drafts = [draft_info(db, d) for d in db.scalars(select(OCRQuestionDraft).where(OCRQuestionDraft.batch_id == batch.batch_id).order_by(OCRQuestionDraft.draft_id))]
     saved = sum(s['state'] == 'published' for s in sheets) if batch.purpose == 'answer_sheet' else sum(any(r['revision'] == d['revision'] for r in d['imports']) for d in drafts)
@@ -109,12 +109,15 @@ async def upload(db: DB, user: BankUser, files: Annotated[list[UploadFile], File
 
 
 @router.get('/batches')
-def batches(db: DB, user: BankUser, offset: Offset = 0, limit: Limit = 20):
+def batches(db: DB, user: BankUser, offset: Offset = 0, limit: Limit = 20,
+            purpose: Literal['answer_sheet', 'question_paper'] | None = None):
     from .models import TeacherClassSubject
     classes = select(TeacherClassSubject.class_id).where(TeacherClassSubject.teacher_id == user.profile_id,
         TeacherClassSubject.school_id == user.school_id, TeacherClassSubject.subject == '化学')
     query = select(OCRBatch).where(OCRBatch.account_id == user.account_id, OCRBatch.class_id.in_(classes),
                                    OCRBatch.session_state != 'DELETED')
+    if purpose is not None:
+        query = query.where(OCRBatch.purpose == purpose)
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(OCRBatch.batch_id.desc()).offset(offset).limit(limit))
     return {'items': [{'batch_id': b.batch_id, 'purpose': b.purpose, 'created_at': b.created_at,
@@ -217,19 +220,26 @@ def adopt_content(page_id: PositiveID, data: Version, db: DB, user: BankUser):
 
 @router.post('/pages/{page_id}/extract')
 def extract_page(page_id: PositiveID, data: Version, db: DB, user: BankUser):
-    from .services.ocr_documents import page_guard
-    with transaction(db):
-        page = page_guard(db, user, page_id, data.revision)
-        current = batch_guard(db, user, page.batch_id, True)
-        if not page.text.strip() or not page.preview_key:
-            raise HTTPException(409, '请先准备原页和识别文字')
-        pipeline.enqueue(db, current, 'extract', f'page:{page_id}', {'revision': page.revision}, page_id=page_id)
-    return batch_info(db, batch_guard(db, user, current.batch_id))
+    batch_id = pipeline.reextract_page(db, user, page_id, data.revision)
+    return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.post('/pages/{page_id}/refresh-draft-content')
+def refresh_draft_content(page_id: PositiveID, data: Version, db: DB, user: BankUser):
+    from .services.ocr_documents import refresh_draft_content as refresh
+    batch_id = refresh(db, user, page_id, data.revision)
+    return batch_info(db, batch_guard(db, user, batch_id))
 
 
 @router.post('/batches/{batch_id}/recognize')
 def recognize(batch_id: PositiveID, data: Command, db: DB, user: BankUser):
     pipeline.recognize(db, user, batch_id, data)
+    return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.post('/batches/{batch_id}/convert-to-question-paper')
+def convert_to_question_paper(batch_id: PositiveID, data: Command, db: DB, user: BankUser):
+    pipeline.convert_to_question_paper(db, user, batch_id, data)
     return batch_info(db, batch_guard(db, user, batch_id))
 
 

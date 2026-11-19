@@ -234,18 +234,20 @@ def model_json(prompt, payload):
     key, base, model = (os.getenv(k, '') for k in ('LLM_API_KEY', 'LLM_BASE_URL', 'LLM_MODEL'))
     if not all((key, base, model)):
         raise ProviderError('llm_not_configured')
+    paper_extraction = isinstance(payload, dict) and payload.get('purpose') == 'question_paper'
     try:
         response = httpx.post(base.rstrip('/') + '/chat/completions',
-            headers={'Authorization': f'Bearer {key}'}, timeout=60,
+            headers={'Authorization': f'Bearer {key}'},
+            timeout=httpx.Timeout(60, connect=20, read=120) if paper_extraction else 60,
             json={'model': model, 'messages': [{'role': 'system', 'content': prompt},
                   {'role': 'user', 'content': json.dumps(payload, ensure_ascii=False, default=str)}],
-                  'max_tokens': 6000, 'response_format': {'type': 'json_object'}})
+                  'max_tokens': 12000 if paper_extraction else 6000, 'response_format': {'type': 'json_object'}})
         response.raise_for_status()
         if len(response.content) > 500_000:
             raise ValueError()
         choice = response.json()['choices'][0]
         if choice.get('finish_reason') == 'length':
-            raise ValueError()
+            raise ProviderError('llm_output_truncated')
         content = choice['message']['content'].strip()
         if content.startswith('```'):
             content = content.split('\n', 1)[1].rsplit('```', 1)[0]
@@ -253,6 +255,8 @@ def model_json(prompt, payload):
         if not isinstance(result, dict):
             raise ValueError()
         return result
+    except ProviderError:
+        raise
     except Exception:
         raise ProviderError('llm_failed_or_invalid_output') from None
 

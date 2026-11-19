@@ -48,6 +48,14 @@ def test_real_loss_inside_its_numbered_question_is_still_rejected():
 
 
 def test_rejected_fields_keep_private_diagnostics_and_roll_back_all_drafts(client, engine, seeded, monkeypatch):
+    assert_rejected_fields_are_private_and_atomic(client, engine, seeded, monkeypatch, legacy_job=False)
+
+
+def test_legacy_extraction_replacement_keeps_private_diagnostics_and_atomic_rollback(client, engine, seeded, monkeypatch):
+    assert_rejected_fields_are_private_and_atomic(client, engine, seeded, monkeypatch, legacy_job=True)
+
+
+def assert_rejected_fields_are_private_and_atomic(client, engine, seeded, monkeypatch, *, legacy_job):
     headers = login(client)
     identity = upload(client, headers, seeded, purpose='question_paper').json()['batch_id']
     drain(engine)
@@ -60,19 +68,31 @@ def test_rejected_fields_keep_private_diagnostics_and_roll_back_all_drafts(clien
     with Session(engine) as db:
         page = db.get(OCRPage, page_id)
         page.text = '1.有效题干\n2.另一题干'
-        job = pipeline.enqueue(db, db.get(OCRBatch, identity), 'extract', f'page:{page_id}',
-            {'revision': page.revision}, page_id=page_id)
+        batch = db.get(OCRBatch, identity)
+        if legacy_job:
+            job = pipeline.enqueue(db, batch, 'extract', f'page:{page_id}',
+                {'revision': page.revision}, page_id=page_id)
+        else:
+            job, = pipeline.enqueue_page_extraction(db, batch, page)
         job_id = job.job_id
         db.commit()
     monkeypatch.setattr(pipeline, 'execute', lambda *args, **kwargs: result)
     assert pipeline.process_job(make_session_factory(engine), job_id)
     with Session(engine) as db:
         job = db.get(OCRJob, job_id)
+        if legacy_job:
+            # The old page-only receipt is superseded, not the task that ran.
+            assert job.state == 'cancelled' and job.result is None
+            job, = db.query(OCRJob).filter(OCRJob.batch_id == identity, OCRJob.kind == 'extract',
+                                           OCRJob.job_id != job_id).all()
+            assert job.payload['source_revisions'] == {str(page_id): db.get(OCRPage, page_id).revision}
+            assert job.payload['owned_labels'] == ['1', '2']
         assert job.state == 'failed' and job.error_code == 'invalid_extracted_question_fields'
         assert job.result == {'completed': False, 'output': result,
             'validation': [{'field': 'difficulty', 'type': 'literal_error'}]}
         assert db.query(OCRQuestionDraft).filter_by(batch_id=identity).count() == 0
         assert db.get(OCRPage, page_id).extracted is None
+        executed_job_id = job.job_id
     # The API exposes a useful error code, never the private diagnostic payload.
-    public_job = next(j for j in get_batch(client, headers, identity)['jobs'] if j['job_id'] == job_id)
+    public_job = next(j for j in get_batch(client, headers, identity)['jobs'] if j['job_id'] == executed_job_id)
     assert 'result' not in public_job and 'validation' not in public_job
