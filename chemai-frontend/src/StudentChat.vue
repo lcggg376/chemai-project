@@ -74,8 +74,8 @@ onBeforeUnmount(()=>{alive=false;++version;++opening;controller?.abort();clearIn
 <style scoped>
 .student-chat{min-width:0}
 .chat-feed{max-height:62dvh;min-height:260px;overflow:auto;overscroll-behavior:contain;padding:12px 4px 20px}
-.chat-welcome{max-width:800px;margin:0 auto;padding:28px 0}
-.chat-welcome h2{font-size:26px;line-height:1.6}
+.chat-welcome{max-width:800px;margin:0 auto;padding:14px 0}
+.chat-welcome h2{font-size:var(--page-title-size);line-height:1.4}
 .chat-shortcuts{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
 .chat-shortcuts button{border:1px solid #dbe6e5;background:#fff;border-radius:24px;padding:9px 14px;color:#0d7377}
 .chat-bubble{width:fit-content;max-width:min(92%,900px);min-width:0;border-radius:12px;padding:14px 18px;margin:0 0 18px;overflow-wrap:anywhere}
