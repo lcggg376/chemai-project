@@ -1,0 +1,200 @@
+# ChemAI 智辅化学
+
+ChemAI 是面向中学化学教师、学生和家长的自适应学习平台。教师可以把一份纸质测验变成可复用的题目和可追溯的成绩。学生可以围绕自己的错题练习、提问和复习。家长经学生授权后，可以看到孩子最近学了什么、哪些知识点还需要巩固。
+
+**第一次了解项目**，可以从下面的测验示例和界面截图看起。**准备运行项目**，直接跳到[快速启动](#快速启动)和[创建首个班级与账号](#创建首个班级与账号)。仓库版本为 `0.3.0.0`，本文描述当前 `main` 分支；跨页试卷提取等后续改进列在更新日志的“未发布”部分。[版本文件](VERSION) · [更新日志](CHANGELOG.md)
+
+## 从一份测验看 ChemAI
+
+以高一「离子反应」课堂测验为例。学生写错了一道题，可能是概念没掌握、看漏了反应条件，也可能是计算出错。教师可以从原始答卷追到具体错因，再为这几名学生安排练习。
+
+| 环节 | 谁来操作 | 在系统里发生什么 |
+| --- | --- | --- |
+| 1. 准备题目 | 教师 | 在考试工作台手动录题、修改 AI 出题草稿，或导入试卷图片和 PDF。对照原页核对方程式、上下标、表格和结构图，再将审核后的题目存入题库。 |
+| 2. 录入测验 | 教师 | 在「答题卡批改」中选择已有考试，首次使用也可新建并配置试卷。按学生分组页面，逐题核对学号、作答和分数，整份确认后录入该生的成绩。漏识别的答案可以回看原件，空白作答由教师明确确认。 |
+| 3. 查找错因 | 教师、学生 | 已完成的考试可以生成障碍诊断。教师查看班级分布并下钻到学生，学生回看本人的错题与依据。系统保留「未知」结果，证据不足时由教师复核。 |
+| 4. 针对性练习 | 教师、学生 | 教师针对薄弱知识点向选定学生发布任务。学生逐题作答，遇到困难可以带着题目和草稿问助教。单选题即时判分，填空、计算和实验题由教师确认正式分数。 |
+| 5. 复习与跟进 | 三方分别查看 | 学生从错题本进入到期复习或三题变式强化。教师查看班级知识点热力图、考试趋势和预警依据。已绑定的家长看到孩子的正式结果、周报和站内通知。 |
+
+![合成示例：学生查看一场已完成考试的化学障碍诊断](openspec/changes/add-barrier-diagnosis-engine/evidence/diagnosis-student.png)
+
+上图及以下截图取自功能验收时的界面，使用合成班级和账号。可以分别查看[教师逐题复核答题卡](openspec/changes/add-answer-sheet-ocr-grading/evidence/review-desktop.png)、[学生手机端练习结果](openspec/changes/add-adaptive-practice/evidence/student-mobile-completed.png)和[知识点诊断热力图](openspec/changes/add-barrier-diagnosis-engine/evidence/diagnosis-heatmap.png)。
+
+## 三类用户如何使用
+
+### 教师端
+
+| 入口 | 能完成的工作 |
+| --- | --- |
+| 考试工作台 `/workbench` | 手动出题、生成并编辑 AI 草稿、审核入库、查出题历史。化学审核检查配平、反应条件、产物和结构表达，复杂情形会提示人工核对。 |
+| 试卷导入 `/workbench?mode=ocr` | 从空白卷或带答案的资料中提取题目。可核对跨页续文、框选原图、调整表格和图片选项。优先保留原文答案与解析，缺失项供教师补充，推断的知识点会标明来源。 |
+| 题库管理 `/exam-banks` | 一道题可加入多个题库，支持筛选、排序和移出。教师可向同校且共同任教一个年级的指定教师开放只读分享，也可撤销。 |
+| 答题卡批改 `/ocr-grading` | 将已作答的材料关联到考试和学生，查看原页与识别结果，调整建议分，确认后写入成绩。对已有尝试可选择新增或修订，修订保留原因及版本。 |
+| 诊断、练习与学情 | 在 `/diagnosis` 查看错因，在 `/practice/manage` 发布练习和复核主观题。在 `/dashboard` 查看任教班级，在 `/warnings` 处理连续未作答、成绩下滑、高错题率和连续低分预警。 |
+| 聊天与公告 | `/teacher/chat` 支持多轮问答、历史会话、停止和重试。出题、批改和发布各自在对应工作台执行。教师可在 `/notifications` 向任教班级的学生或家长发站内公告。 |
+
+### 学生端
+
+- **看自己的学习记录。** 从 `/student/login` 登录，在首页继续任务，从「我的考试」回看已确认的结果。个人报告分别展示考试、练习、复习和强化，未覆盖的知识点显示为暂无样本。
+- **按薄弱处练习。** 练习使用近期已确认作答调整难度。学生可以保存草稿，或在题目内打开化学助教获取分步提示，关闭后继续原题。聊天内容独立保存，成绩由作答和批改流程产生。
+- **把错题练到能独立完成。** 错题本支持按知识点查看、遮住答案重做和三题变式强化。间隔复习采用 1、3、7、14、30 天的档位，答错会回退，连续三次正式满分可提前结束本轮。
+- **安排接下来七天。** 学生可查看并确认个人计划草稿，从计划进入已发布任务、到期复习和本人错题。完成进度依据实际学习记录更新。[学生空间](chemai-backend/docs/student-portal.md) · [化学助教](chemai-backend/docs/student-agent.md) · [复习规则](chemai-backend/docs/spaced-review.md)
+
+### 家长端
+
+学生在个人设置中生成有效期十分钟的一次性邀请码。新家长从 `/parent/register` 注册并绑定；已有账号从 `/parent/login` 登录，在「家庭授权」兑换。家长可以切换已绑定的孩子，查看考试趋势、知识点得分率、每周学习报告和站内公告。家庭助教基于当前孩子的授权汇总答疑。原始答卷、学生私聊和教师内部备注仅对各自有权的用户开放；解除绑定后，家长对这个孩子的访问随即失效。[家长端与站内通知](chemai-backend/docs/parent-portal.md)
+
+## 系统架构
+
+三个角色共用一个 Vue 前端和一个 FastAPI 服务。用户的角色、任教关系或亲子绑定共同决定可访问哪些班级、作答、附件与报告。下面按实际请求路径展示主要模块。
+
+```mermaid
+flowchart TD
+    UI["教师工作台 · 学生学习空间 · 家长端"]
+    API["FastAPI · 登录认证与对象级授权"]
+    TEACH["教学服务：题库、考试、OCR 复核"]
+    LEARN["学习服务：诊断、练习、复习、学情与周报"]
+    CHAT["对话服务：教师聊天、学生助教、家长助教"]
+    DB[("SQLite：业务记录、会话及任务状态")]
+    FILES["私有文件：材料原件、题目插图、学生附件"]
+    MODEL["兼容 Chat Completions 的模型服务"]
+    OCR["百度 OCR · 可选 MinerU PDF 解析"]
+    UI -->|"HTTP / SSE"| API
+    API --> TEACH
+    API --> LEARN
+    API --> CHAT
+    TEACH --> DB
+    LEARN --> DB
+    CHAT --> DB
+    TEACH --> FILES
+    CHAT --> FILES
+    TEACH -.-> OCR
+    TEACH -.-> MODEL
+    LEARN -.-> MODEL
+    CHAT -.-> MODEL
+```
+
+- **界面与公式。** Vue 3 和 Vite 构建教师、学生、家长页面，KaTeX 与 mhchem 显示数学和化学表达式，Chart.js 绘制学情图表。前端构建产物由 FastAPI 同源提供。
+- **题目与成绩。** 出题、OCR 导入和练习共用题目数据结构与审核逻辑。数据库用 SQLAlchemy 访问、Alembic 迁移。诊断和学情读取已确认的学习事实；同一份作答改分会更新原记录的贡献，考试与练习分别统计。[共享模块](chemai-backend/docs/module-boundaries.md) · [学情统计口径](chemai-backend/docs/dashboard.md)
+- **助教与后台任务。** 学生助教可按当前身份调用学习工具，家长助教只读取已绑定孩子的授权摘要，教师基础聊天独立保存会话。需要长时间处理的识别、报告或对话由后台任务执行，支持流式事件的页面可在断线后继续读取。[学生助教](chemai-backend/docs/student-agent.md) · [教师聊天](chemai-backend/docs/teacher-chat.md) · [角色与工具权限](chemai-backend/docs/agent-personas-guards.md)
+
+## 快速启动
+
+先获取源码。以下命令从仓库根目录开始，两种启动方式任选其一。
+
+```sh
+git clone https://github.com/lcggg376/chemai-project.git
+cd chemai-project
+```
+
+### 方式一：Docker Compose
+
+适合体验完整应用或在单台服务器部署。需要支持 Linux 容器的 Docker 与 Compose v2。首次启动时复制模板，并生成一个至少 32 字节的随机 JWT 密钥。把生成值填到本机 `.env.production` 的 `JWT_SECRET_KEY`，后续重启沿用同一密钥。已配置的环境直接使用原文件。
+
+```sh
+test -f .env.production || cp .env.production.example .env.production
+docker run --rm python:3.12-slim-bookworm python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+```sh
+docker compose --env-file .env.production config --quiet
+docker compose --env-file .env.production up --build -d
+docker compose --env-file .env.production ps
+```
+
+容器启动时先升级数据库，再启动服务。默认打开 `http://127.0.0.1:8000/workbench`。若启动失败，可运行 `docker compose --env-file .env.production logs --tail=100 app` 查看迁移或配置错误。使用 Windows PowerShell 时，第一行改为 `if (!(Test-Path .env.production)) { Copy-Item .env.production.example .env.production }`。[部署与备份](deploy/README.md)
+
+### 方式二：Windows 本地开发
+
+使用 Python 3.12、Node.js 24 和 npm。在项目根目录打开 PowerShell，安装依赖并构建页面。已配备项目便携工具的工作区会加载它们，新克隆可直接使用系统安装的运行环境。
+
+```powershell
+if (Test-Path .\.tools\env.ps1) { . .\.tools\env.ps1 }
+python -m venv chemai-backend/.venv
+& .\chemai-backend\.venv\Scripts\python.exe -m pip install -r chemai-backend/requirements.txt
+npm --prefix chemai-frontend ci
+npm --prefix chemai-frontend run build
+Set-Location chemai-backend
+if (!(Test-Path .env)) { Copy-Item .env.example .env }
+& .\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+```
+
+将刚生成的值填入 `chemai-backend/.env` 的 `JWT_SECRET_KEY`。上述复制操作仅用于首次配置。在同一终端运行迁移并启动应用。
+
+```powershell
+& .\.venv\Scripts\python.exe -m alembic upgrade head
+& .\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8001
+```
+
+打开 `http://127.0.0.1:8001/workbench`。同一地址下的 `/student/login`、`/parent/login` 和 `/docs` 分别是学生入口、家长入口和交互式 API 文档。访问 `/` 会返回 `{"message":"ChemAI API is running"}`。本地默认数据库为 `chemai-backend/data/chemai.db`。如需覆盖路径，请为迁移、开户和启动终端设置相同的 `DATABASE_URL`。
+
+## 创建首个班级与账号
+
+新数据库从空学校开始。以下示例建立一个班、一名任课教师和一名学生。Docker 用户在仓库根目录运行下列命令进入应用容器，完成开户后输入 `exit` 返回宿主机。
+
+```sh
+docker compose --env-file .env.production exec app sh
+```
+
+在容器中逐行执行下面的命令。本地 Windows 用户请另开 PowerShell，进入 `chemai-backend`，将每行开头的 `python` 换成 `.\.venv\Scripts\python.exe`。两次开户都会提示输入并确认 12–128 个字符的密码。
+
+```sh
+python -m app.cli school --name "示例中学"
+python -m app.cli grade --school-id 1 --name "高一" --year 2026
+python -m app.cli class --grade-id 1 --name "一班"
+python -m app.cli account --role teacher --username teacher1 --display-name "示例教师" --school-id 1
+python -m app.cli account --role student --username student1 --display-name "示例学生" --class-id 1 --student-number 001
+python -m app.cli teach --teacher-id 1 --class-id 1
+```
+
+示例中的 `1` 适用于全新空库中首次创建的学校、年级、班级和教师档案。在已有库，请使用实际记录的 ID。`account` 命令打印账号 ID，`teach --teacher-id` 需要教师档案 ID；教师登录后的 `GET /api/auth/me` 同时返回 `account_id` 与 `profile_id`，这里取 `profile_id`。
+
+**首次体验可以从手动出题开始，无需模型或 OCR 凭证。**
+
+1. 用 `teacher1` 登录 `/workbench?mode=manual`，录入一道题，填写答案、解析及知识点，然后运行审核。
+2. 在「确认并入库」区域填写新题库名称，例如「高一离子反应」，点击「创建」。选中目标题库，核对题干、答案和解析后勾选人工复核，再点击「确认入库」。打开「题库管理」即可找到刚保存的题。
+3. 用 `student1` 登录 `/student/login`，在个人设置生成邀请码。用另一个浏览器窗口打开 `/parent/register`，完成绑定后即可查看这个孩子的家长端概览。新班级尚无成绩时，概览会显示暂无学习记录。
+
+## 模型、识别与数据配置
+
+| 配置 | 何时需要 | 用途 |
+| --- | --- | --- |
+| `JWT_SECRET_KEY` | 每次启动均需要 | 用于签发和校验登录令牌。使用同一个随机密钥，并只保存在本机配置或部署环境中。 |
+| `LLM_BASE_URL`、`LLM_MODEL`、`LLM_API_KEY` | 启用 AI 功能时一起填写 | 连接兼容 Chat Completions 的主模型，用于 AI 出题、助教、建议批改等。学生助教还要求上游支持结构化工具调用与流式正文。 |
+| `BAIDU_OCR_API_KEY`、`BAIDU_OCR_SECRET_KEY` | 使用百度文字及公式识别时 | 需在供应商侧开通相应的文档分析、公式识别能力。PDF 可另外配置 `MINERU_EXECUTABLE`；默认镜像中未安装 MinerU。 |
+| `DATABASE_URL`、`OCR_STORAGE_DIR`、`STUDENT_STORAGE_DIR`、`AGENT_STORAGE_DIR` | 迁移存储或自定义目录时 | 分别指定 SQLite、OCR 私有材料、学生附件和助教数据的位置。容器模板将这些数据放入同一持久卷。 |
+
+更多可选设置包括助教备用模型、向量检索和搜索服务。开发环境使用[后端配置模板](chemai-backend/.env.example)，容器使用[部署配置模板](.env.production.example)。选择外部模型或识别服务时，相应请求会使用所配置的供应商；试运行可使用合成试卷和示例账号。
+
+## 测试与维护
+
+从项目根目录另开 PowerShell，使用前面创建的虚拟环境。下列命令运行前端测试、构建页面，再在隔离的数据库配置下运行后端回归。
+
+```powershell
+if (Test-Path .\.tools\env.ps1) { . .\.tools\env.ps1 }
+& .\chemai-backend\.venv\Scripts\python.exe -m pip install -r chemai-backend/requirements-dev.txt
+npm --prefix chemai-frontend test
+npm --prefix chemai-frontend run build
+$env:DATABASE_URL = 'sqlite:///' + ((Join-Path $env:TEMP 'chemai-test-unused.db').Replace('\', '/'))
+$env:PRACTICE_REAL_VERIFY = '0'
+$env:PARENT_WORKER_ENABLED = '0'
+Set-Location chemai-backend
+& .\.venv\Scripts\python.exe -m pytest -q -W error::DeprecationWarning --tb=short
+```
+
+GitHub Actions 在 PR 和主分支推送时执行回归，还检查依赖、备份恢复、API 认证覆盖、本地配置和逐项测试基线。真实模型的化学正确性、复杂手写公式和跨页图表识别需要带样本单独验收。[系统回归说明](chemai-backend/docs/system-testing.md) · [CI 工作流](.github/workflows/system-regression.yml)
+
+生产部署采用单个应用实例、一个 Uvicorn worker 和 SQLite 命名卷。升级已有部署前，先停服并备份完整数据卷，保留数据库、WAL 和私有文件；恢复时使用与备份匹配的应用版本。对外提供访问时，通过 HTTPS 反向代理转发并保留 SSE 流式响应。[部署、升级与恢复手册](deploy/README.md)
+
+## 仓库导航
+
+| 路径 | 从这里可以找到 |
+| --- | --- |
+| [chemai-frontend/](chemai-frontend/) | Vue 三端页面、化学排版、交互测试和前端构建 |
+| [chemai-backend/main.py](chemai-backend/main.py) · [app/](chemai-backend/app/) | FastAPI 入口、认证、实体模型、业务 API 与后台任务 |
+| [app/services/](chemai-backend/app/services/) · [app/agent/](chemai-backend/app/agent/) | 题目审核、OCR、诊断、选题、复习调度，以及助教工具与授权 |
+| [alembic/versions/](chemai-backend/alembic/versions/) · [后端测试](chemai-backend/tests/) | 数据库迁移与回归用例 |
+| [deploy/](deploy/) · [scripts/](scripts/) | 容器启停、备份恢复、回归基线和检查脚本 |
+| [openspec/](openspec/) · [设计规范](DESIGN.md) · [更新日志](CHANGELOG.md) | 功能规格、历次变更和验收记录，以及界面与版本演进 |
+
+如需追踪具体业务规则，可从[化学 OCR 图文核对](chemai-backend/docs/ocr-content-fidelity.md)、[答题卡批改](chemai-backend/docs/ocr-grading.md)、[障碍诊断](chemai-backend/docs/diagnosis.md)或[自适应选题与评分](chemai-backend/docs/adaptive-practice.md)进入。
