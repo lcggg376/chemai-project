@@ -2,7 +2,7 @@
 
 ChemAI 是面向中学化学教师、学生和家长的自适应学习平台。教师可以把一份纸质测验变成可复用的题目和可追溯的成绩。学生可以围绕自己的错题练习、提问和复习。家长经学生授权后，可以看到孩子最近学了什么、哪些知识点还需要巩固。
 
-第一次了解项目，可以从下面的测验示例和界面截图看起。了解技术实现可直接查看[ChemAI Agent 流程图](#图一-chemai-agent-流程图)和[系统架构图](#图二-系统架构图)。本地体验请从[快速启动](#快速启动)和[创建首个班级与账号](#创建首个班级与账号)开始。
+可以从一份课堂测验了解 ChemAI，也可以直接浏览[教师端](#教师工作空间)、[学生端](#学生学习空间)和[家长端](#家长空间)的界面。技术实现见[ChemAI Agent 流程图](#图一-chemai-agent-流程图)和[系统架构图](#图二-系统架构图)。本地体验请从[快速启动](#快速启动)和[创建首个班级与账号](#创建首个班级与账号)开始。
 
 仓库版本为 `0.3.0.0`。本文描述当前 `main` 分支，跨页试卷提取等后续改进列在更新日志的“未发布”部分。[版本文件](VERSION) · [更新日志](CHANGELOG.md)
 
@@ -18,9 +18,64 @@ ChemAI 是面向中学化学教师、学生和家长的自适应学习平台。�
 | 4. 针对性练习 | 教师、学生 | 教师针对薄弱知识点向选定学生发布任务。学生逐题作答，遇到困难可以带着题目和草稿问助教。单选题即时判分，填空、计算和实验题由教师确认正式分数。 |
 | 5. 复习与跟进 | 三方分别查看 | 学生从错题本进入到期复习或三题变式强化。教师查看班级知识点热力图、考试趋势和预警依据。已绑定的家长看到孩子的正式结果、周报和站内通知。 |
 
-![合成示例：学生查看一场已完成考试的化学障碍诊断](openspec/changes/add-barrier-diagnosis-engine/evidence/diagnosis-student.png)
+## 三端界面预览
 
-上图及以下截图取自功能验收时的界面，使用合成班级和账号。可以分别查看[教师逐题复核答题卡](openspec/changes/add-answer-sheet-ocr-grading/evidence/review-desktop.png)、[学生手机端练习结果](openspec/changes/add-adaptive-practice/evidence/student-mobile-completed.png)和[知识点诊断热力图](openspec/changes/add-barrier-diagnosis-engine/evidence/diagnosis-heatmap.png)。
+截图使用演示班级和合成学习记录。点击任一缩略图可打开原图，查看导航、题目或图表细节。
+
+### 教师工作空间
+
+教师从 `/workbench` 登录后进入「考试工作台」。下面按左侧栏从上到下、每行从左到右排列，八个入口各展示一页。
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-01-chat.png"><img src="docs/images/gallery/teacher-01-chat.png" width="520" alt="教师 AI 聊天，以氧化还原反应为例解释元素化合价的变化"></a><br><strong>AI 聊天</strong></td>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-02-ocr.png"><img src="docs/images/gallery/teacher-02-ocr.png" width="520" alt="答题卡批改，上传答题卡，核对识别与批改结果"></a><br><strong>答题卡批改</strong></td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-03-workbench.png"><img src="docs/images/gallery/teacher-03-workbench.png" width="520" alt="考试工作台的手动录题界面，题干、选项与四维审核并排展示"></a><br><strong>考试工作台</strong></td>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-04-dashboard.png"><img src="docs/images/gallery/teacher-04-dashboard.png" width="520" alt="班级学情，查看班级知识点得分和考试趋势"></a><br><strong>班级学情</strong></td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-05-warnings.png"><img src="docs/images/gallery/teacher-05-warnings.png" width="520" alt="学情预警，核对近期需要跟进的学生和原因"></a><br><strong>学情预警</strong></td>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-06-diagnosis.png"><img src="docs/images/gallery/teacher-06-diagnosis.png" width="520" alt="障碍诊断，分析错题背后的学习困难"></a><br><strong>障碍诊断</strong></td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-07-practice.png"><img src="docs/images/gallery/teacher-07-practice.png" width="520" alt="教师自适应练习工作台，选择知识点和学生后预览待发布的任务"></a><br><strong>自适应练习</strong></td>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/teacher-08-announcements.png"><img src="docs/images/gallery/teacher-08-announcements.png" width="520" alt="班级公告，向任教班级发布站内通知"></a><br><strong>班级公告</strong></td>
+</tr>
+</table>
+
+### 学生学习空间
+
+底部导航依次是「首页」「练习」「错题」「我的」。学生还可以打开 AI 助教提问，或进入学情报告查看自己的学习记录。
+
+<table>
+<tr>
+<td width="33%" align="center" valign="top"><a href="docs/images/gallery/student-01-home.png"><img src="docs/images/gallery/student-01-home.png" width="240" alt="首页，查看学习任务与最近进度"></a><br><strong>首页</strong></td>
+<td width="33%" align="center" valign="top"><a href="docs/images/gallery/student-02-practice.png"><img src="docs/images/gallery/student-02-practice.png" width="240" alt="学生已提交一道化学式选择题，页面显示正式得分、标准答案与解析"></a><br><strong>练习</strong></td>
+<td width="33%" align="center" valign="top"><a href="docs/images/gallery/student-03-wrong.png"><img src="docs/images/gallery/student-03-wrong.png" width="240" alt="错题本显示原作答、正确答案和解析，并提供三道变式练习入口"></a><br><strong>错题</strong></td>
+</tr>
+<tr>
+<td width="33%" align="center" valign="top"><a href="docs/images/gallery/student-04-settings.png"><img src="docs/images/gallery/student-04-settings.png" width="240" alt="学生个人设置，包含消息、考试、学情报告与复习入口"></a><br><strong>我的</strong></td>
+<td width="33%" align="center" valign="top"><a href="docs/images/gallery/student-05-tutor.png"><img src="docs/images/gallery/student-05-tutor.png" width="240" alt="AI 助教，带着化学问题向助教提问"></a><br><strong>AI 助教</strong></td>
+<td width="33%" align="center" valign="top"><a href="docs/images/gallery/student-06-report.png"><img src="docs/images/gallery/student-06-report.png" width="240" alt="学生学情报告的化学式掌握热力图和最近五次考试得分曲线"></a><br><strong>学情报告</strong></td>
+</tr>
+</table>
+
+### 家长空间
+
+家长从「概览」进入孩子的学习空间，在「学习报告」查看周总结，在「消息」接收更新。右上角的「家庭授权」管理绑定关系。
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/parent-overview.png"><img src="docs/images/gallery/parent-overview.png" width="244" alt="家长概览，显示孩子最近一次考试得分和待巩固的知识点"></a><br><strong>概览</strong></td>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/parent-report.png"><img src="docs/images/gallery/parent-report.png" width="244" alt="学习报告，阅读按周汇总的学习记录"></a><br><strong>学习报告</strong></td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/parent-messages.png"><img src="docs/images/gallery/parent-messages.png" width="244" alt="消息，查看周报、预警和班级通知"></a><br><strong>消息</strong></td>
+<td width="50%" align="center" valign="top"><a href="docs/images/gallery/parent-bindings.png"><img src="docs/images/gallery/parent-bindings.png" width="244" alt="家长查看已绑定的孩子，也可用学生分享的邀请码建立新绑定"></a><br><strong>家庭授权</strong></td>
+</tr>
+</table>
 
 ## 三类用户如何使用
 
