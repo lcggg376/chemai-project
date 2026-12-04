@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.models import Question
 from app.ocr_models import OCRBatch, OCRPage, OCRFile, OCRJob, OCRQuestionDraft, OCRImportReceipt
 from app.services import ocr_pipeline as pipeline, ocr_providers as providers
-from app.services.ocr_metadata import source_sections, source_metadata, sync_question_metadata, tags, apply_metadata
+from app.services.ocr_metadata import source_sections, source_metadata, sync_question_metadata, tags, apply_metadata, suggest_paper_groups
 from test_auth import seeded, settings, login
 from test_ocr import client, upload, drain, get_batch, ready_sheet, publish_body
 
@@ -131,6 +131,79 @@ def test_parenthesized_question_boundaries_and_explicit_analysis_steps_remain_se
     assert seventh['analysis'] == '原文解析\n1.推理步骤一\n2.推理步骤二'
     assert source_metadata(sections[('1:0', '8')])['answer'] == 'B'
     assert source_metadata(sections[('1:0', '9')])['answer'] == 'C'
+
+
+@pytest.mark.parametrize('answer_heading', ['【答案】B\n【解析】', '【答案】B【解析】'], ids=['separate', 'inline'])
+def test_cross_page_numbered_reasoning_does_not_shadow_the_next_formal_question(answer_heading):
+    first = SimpleNamespace(page_id=1, file_id=1, number=0, revision=0,
+        text='一、选择题\n1. 第一题\nA.甲\nB.乙\n' + answer_heading)
+    second = SimpleNamespace(page_id=2, file_id=1, number=1, revision=0,
+        text='1. 根据元素守恒判断。\n2. 根据电荷守恒计算。\n2. 实际第二题\nA.甲\nB.乙\nC.丙\nD.丁\n【答案】A')
+    sections = list(source_sections([first, second]).values())
+    assert [section['label'] for section in sections] == ['1', '2']
+    assert not any(section['ambiguous'] for section in sections)
+    assert source_metadata(sections[0])['analysis'] == '1. 根据元素守恒判断。\n2. 根据电荷守恒计算。'
+    assert source_metadata(sections[1])['answer'] == 'A'
+    assert sections[0]['end'] == (2, 2, '2. 实际第二题')
+
+
+@pytest.mark.parametrize('label', ['1', '2'], ids=['duplicate_formal_question', 'next_formal_question'])
+def test_analysis_cues_do_not_hide_formal_questions_with_explicit_answer_context(label):
+    first = SimpleNamespace(page_id=1, file_id=1, number=0, revision=0,
+        text='一、计算题\n1. 第一题\n【答案】2 g\n【解析】\n1. 根据质量守恒列式。')
+    second = SimpleNamespace(page_id=2, file_id=1, number=1, revision=0,
+        text=f'{label}. 根据题中数据计算未知物的质量。')
+    third = SimpleNamespace(page_id=3, file_id=1, number=2, revision=0,
+        text='【答案】3 g\n【解析】计算正确。')
+    sections = list(source_sections([first, second, third]).values())
+    if label == '1':
+        assert len(sections) == 1 and sections[0]['ambiguous']
+        assert sections[0]['conflict_pages'] == [2]
+    else:
+        assert [section['label'] for section in sections] == ['1', '2']
+        assert source_metadata(sections[0])['analysis'] == '1. 根据质量守恒列式。'
+        assert source_metadata(sections[1])['answer'] == '3 g'
+
+
+def test_unconfirmed_split_does_not_mint_a_question_from_a_nested_subpart():
+    first = SimpleNamespace(page_id=1, file_id=3, number=0, revision=0,
+                            text='二、非选择题\n17.正式综合题\n(3)测量\n①记录实验。\n第1页/共3页')
+    middle = SimpleNamespace(page_id=2, file_id=4, number=0, revision=0,
+                             text='②补充实验式。\n(4)继续探究。\n①填写实验结果。\n(5)计算。\n'
+                                  '【答案】(3)参照数据\n(4)见实验\n(5)见计算\n第2页/共3页')
+    last = SimpleNamespace(page_id=3, file_id=4, number=1, revision=0,
+                           text='【解析】补充说明。\n18.下一道正式题\n(1)实验步骤。\n第3页/共3页')
+    pages = [first, middle, last]
+    independent = {s['label']: s for s in source_sections(pages).values()}
+    grouped = {s['label']: s for s in source_sections(pages, [[3, 4]]).values()}
+    assert list(independent) == list(grouped) == ['17', '18']
+    assert source_metadata(independent['17'])['answer'] == ''
+    assert '(4)继续探究。' in [line for line, _ in grouped['17']['lines']]
+    assert source_metadata(grouped['17'])['answer'].splitlines()[1] == '(4)见实验'
+
+
+def test_parenthesized_formal_question_at_document_start_is_eligible():
+    page = SimpleNamespace(page_id=2, file_id=4, number=0, revision=0,
+                           text='（4）下列正确的是？\nA.甲\nB.乙\n【答案】 A\n第2页/共3页')
+    section, = source_sections([page]).values()
+    assert section['label'] == '4'
+    assert source_metadata(section)['answer'] == 'A'
+
+
+def test_paper_group_suggestion_checks_both_filename_ranges_and_original_footers():
+    files = [SimpleNamespace(file_id=7, page_count=2, name='实验卷 -3-4.pdf'),
+             SimpleNamespace(file_id=9, page_count=2, name='实验卷 -1-2.pdf')]
+    pages = [SimpleNamespace(file_id=file_id, number=index, text=f'题目内容\n第{printed}页/共4页')
+             for file_id, index, printed in [(7, 1, 4), (9, 0, 1), (7, 0, 3), (9, 1, 2)]]
+    assert suggest_paper_groups(pages, files, None) == [[9, 7]]
+    assert suggest_paper_groups(pages, files, [[7, 9]]) == []
+    files[0].name = '另一份试卷 -3-4.pdf'
+    assert suggest_paper_groups(pages, files, None) == []
+    files[0].name = '实验卷 -3-4.pdf'
+    pages[0].text = '本页中的引用第4页/共4页\n正文延续'
+    assert suggest_paper_groups(pages, files, None) == []
+    pages[0].text = '题目内容\n第3页/共4页'
+    assert suggest_paper_groups(pages, files, None) == []
 
 
 def test_unnumbered_single_question_preserves_explicit_source_metadata(client, engine, seeded):

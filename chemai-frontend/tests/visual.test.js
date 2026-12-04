@@ -96,6 +96,34 @@ test('stem and option visual blocks render in their own positions without hiding
  }finally{ui.unmount()}
 })
 
+test('non-choice review keeps source figures and tables between their original lines',async()=>{
+ const stem='(1) 观察颜色______。\n(2) 根据图表完成计算。\n① $c_{0}$=______ $mol/L$。'
+ const visual_content={blocks:[
+  {asset_id:a,slot:'content',kind:'table',caption:'数据表',after_line:1,table:{rows:[['酸度']]}},
+  {asset_id:b,slot:'content',kind:'image',caption:'实验图',after_line:0},
+  {asset_id:'c'.repeat(32),slot:'content',kind:'image',caption:'旧插图',after_line:90},
+ ]}
+ const ui=await mountVisual('OCRQuestionFields',{savedStem:stem,modelValue:{content:stem,question_type:'experiment',answer:'',visual_content},
+  api:async()=>new Blob(['image'])},{realVisuals:true})
+ try{
+  const parts=()=>ui.all(n=>n.type==='figure'||n.props.class==='formula-text')
+  const types=()=>parts().map(n=>n.type==='figure'?ui.text(ui.all(child=>child.type==='figcaption',n).at(-1)):n.props.innerHTML)
+  const original=types()
+  assert.equal(original[0],'(1) 观察颜色______。')
+  assert.equal(original[1],'实验图')
+  assert.equal(original[2],'(2) 根据图表完成计算。')
+  assert.ok(ui.all(n=>n.type==='table',parts()[3]).length)
+  assert.match(original[4],/katex.*______/s)
+  assert.equal(original[5],'旧插图')
+  ui.state.modelValue.content='教师新写了一行。\n'+stem
+  await ui.flush()
+  const edited=types()
+  assert.equal(edited.length,4)
+  assert.match(edited[0],/^教师新写了一行。\n/)
+  assert.ok(parts().slice(1).every(n=>n.type==='figure'))
+ }finally{ui.unmount()}
+})
+
 test('transient image errors leave table evidence readable and retry recovers the source image',async()=>{
  let failure=true
  const ui=await mountVisual('QuestionVisuals',{content:{blocks:[{asset_id:a,slot:'content',kind:'table',table:{rows:[['真实单元格']]}}]},api:async()=>{if(failure)throw Error('网络失败');return new Blob(['image'])}})

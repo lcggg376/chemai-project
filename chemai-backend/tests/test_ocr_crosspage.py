@@ -199,7 +199,7 @@ def test_reextracting_continuation_preserves_teacher_and_imported_drafts(client,
     response = client.post(f'/api/ocr/pages/{ids[1]}/extract', headers=headers, json={'revision': page['revision']})
     assert response.status_code == 200, response.text
     drain(engine)
-    assert len(calls) == 1
+    assert calls == []
     with Session(engine) as db:
         drafts = list(db.scalars(select(OCRQuestionDraft).order_by(OCRQuestionDraft.label)))
         assert drafts[0].data['content'] == '教师修订题干'

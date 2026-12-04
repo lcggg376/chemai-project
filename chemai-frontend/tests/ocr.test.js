@@ -37,9 +37,11 @@ test('cross-page continuation notice opens the exact source page without changin
  data.pages.push({...data.pages[0],page_id:2,number:1,text:'上一题解析续文',extracted:{notes:['本页开头可能是上一题续文，请核对并合并解析。']}})
  const calls=[];const ui=await mountOCR(async(p,o)=>{calls.push([p,o]);return p==='/ocr/batches/1'?data:base(p)},{pathname:'/workbench',search:'?mode=ocr&batch=1',props:{initialPurpose:'question_paper',embedded:true}})
  try{
-  assert.match(ui.text(ui.root),/第2页：本页开头可能是上一题续文/)
-  await ui.button('查看该页').props.onClick();await ui.flush()
-  assert.equal(ui.button('第2页').props['aria-pressed'],true)
+  const details=ui.all(e=>e.type==='details'&&e.props.class==='paper-details')[0]
+  assert.match(ui.text(details),/第2页\s*本页开头可能是上一题续文/)
+  await ui.button('第2页').props.onClick();await ui.flush()
+  const pageSelect=ui.all(e=>e.type==='select'&&e.props['aria-label']==='选择原页')[0]
+  assert.equal(pageSelect.props.value,2)
   assert.ok(ui.all(e=>e.props.innerHTML?.includes('上一题解析续文')).length)
   assert.ok(calls.some(([p])=>p==='/ocr/pages/2/preview'))
   assert.ok(calls.every(([,o])=>!o?.method||o.method==='GET'))

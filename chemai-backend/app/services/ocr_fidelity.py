@@ -246,7 +246,97 @@ def _aligned_pdf_region(native_region, ocr_region):
     return coverage(native_region, ocr_region) >= .65 and coverage(ocr_region, native_region) >= .55
 
 
-def apply_pdf_text(document, native_lines):
+_ANSWER_LINE = re.compile(r'[_＿](?:[ \t]*[_＿])*')
+_ANSWER_ALIGNMENT_TOKEN = re.compile(_ANSWER_LINE.pattern + r'|[^$\s]')
+
+
+def _blank_alignment(text):
+    """Return comparable glyphs, their original positions, and blank boundaries."""
+    glyphs, locations, blanks = [], [], []
+    for token in _ANSWER_ALIGNMENT_TOKEN.finditer(text):
+        value = token[0]
+        if value[0] in '_＿':
+            blanks.append((len(glyphs), value.count('_') + value.count('＿')))
+            continue
+        normalized = normalize('NFKC', value).translate(_PDF_PUNCTUATION)
+        glyphs.extend(normalized)
+        locations.extend([token.span()] * len(normalized))
+    return ''.join(glyphs), locations, blanks
+
+
+def _shared_prefix_length(first, second):
+    return next((index for index, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
+
+
+def _answer_line_offset(reference, boundary, current):
+    # Demand matching text beside the blank. An equal best match is ambiguous.
+    before, after = reference[max(0, boundary - 8):boundary][::-1], reference[boundary:boundary + 8]
+    scores = []
+    for index in range(len(current) + 1):
+        left = _shared_prefix_length(before, current[max(0, index - 8):index][::-1])
+        right = _shared_prefix_length(after, current[index:index + 8])
+        if (before and not left) or (after and not right) or left + right < min(4, len(reference)):
+            continue
+        scores.append((left + right, index))
+    scores.sort(reverse=True)
+    if scores and (len(scores) == 1 or scores[0][0] > scores[1][0]):
+        return scores[0][1]
+    return None
+
+
+def _answer_line_changes(text, glyphs, locations, reference, blanks):
+    math = list(_math_spans(text))
+    for boundary, width in blanks:
+        index = _answer_line_offset(reference, boundary, glyphs)
+        if index is None or not 3 <= width <= 48:
+            continue
+        left = locations[index - 1][1] if index else 0
+        right = locations[index][0] if index < len(locations) else len(text)
+        known = _ANSWER_LINE.search(text, left, right)
+        if known:
+            left, right = known.span()
+        else:
+            # Place a blank before the opening delimiter of an adjoining unit.
+            right = next((start for start, body, _, _, _, _ in math if left <= start < body == right), right)
+            left = right
+        if left > right or any(start < right and left < end for start, _, _, end, _, _ in math):
+            continue
+        replacement = '_' * width
+        if text[left:right] != replacement:
+            yield left, right, replacement
+
+
+def _restore_answer_lines(doc, native, formulas_by_line):
+    sources = {}
+    for text, rect in native:
+        if rect is None or not re.search(r'[_＿](?:[ \t]*[_＿]){2}', text):
+            continue
+        glyphs, _, blanks = _blank_alignment(text)
+        matches = [block for block in doc.blocks if block.kind == 'text' and block.location is not None
+                   and coverage(rect, block.location) >= .65]
+        if glyphs and len(matches) == 1:
+            sources.setdefault(matches[0].id, []).append((glyphs, blanks, rect))
+    for block in doc.blocks:
+        if block.id not in sources:
+            continue
+        glyphs, locations, _ = _blank_alignment(block.text)
+        proposals = {}
+        for reference, blanks, rect in sources[block.id]:
+            same_width = min(rect.width, block.location.width) >= .8 * max(rect.width, block.location.width)
+            if len(reference) < 4 and (reference != glyphs or not same_width):
+                continue
+            for left, right, value in _answer_line_changes(block.text, glyphs, locations, reference, blanks):
+                proposals.setdefault((left, right), set()).add(value)
+        changes = [(left, right, next(iter(values))) for (left, right), values in proposals.items() if len(values) == 1]
+        for left, right, value in sorted(changes, reverse=True):
+            block.text = block.text[:left] + value + block.text[right:]
+        for formula in formulas_by_line.get(block.id, []):
+            start, end = formula.text_range
+            displacement = sum(len(value) - (right - left) for left, right, value in changes if right <= start)
+            formula.text_range = start + displacement, end + displacement
+
+
+def apply_pdf_text(document, native_lines, *, preview_path=None):
     """Correct only supported glyph changes with unique text and pixel alignment."""
     doc = ContentDocument.model_validate(document)
     if doc.direction not in (None, 0) or doc.text_override is not None or not native_lines:
@@ -256,6 +346,9 @@ def apply_pdf_text(document, native_lines):
     for formula in doc.formulas:
         if formula.text_range is not None:
             formulas_by_line.setdefault(formula.line_id, []).append(formula)
+    _restore_answer_lines(doc, native, formulas_by_line)
+    from .ocr_reaction_conditions import restore_reaction_conditions
+    restore_reaction_conditions(doc, native, formulas_by_line, preview_path)
     checked_blocks = {check.block_id for check in doc.pdf_text_checks}
     for block in doc.blocks:
         if len(doc.pdf_text_checks) >= 400:
@@ -299,7 +392,7 @@ def reconcile_pdf_ocr(result, native_lines, preview_path):
     """Record the native layer alongside vendor evidence, without changing raw."""
     if not native_lines or not result.get('content_document'):
         return result
-    document = apply_pdf_text(result['content_document'], native_lines)
+    document = apply_pdf_text(result['content_document'], native_lines, preview_path=preview_path)
     if document.get('pdf_text_checks'):
         from .ocr_layout import suggest
         document = suggest(preview_path, document)

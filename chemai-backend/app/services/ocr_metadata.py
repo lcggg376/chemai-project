@@ -1,6 +1,7 @@
 """Source-bound paper metadata; only knowledge tags may be inferred."""
 import re
 from collections import Counter
+from itertools import chain, pairwise
 
 from sqlalchemy import select
 
@@ -12,6 +13,10 @@ HEADER = re.compile(r'^\s*(?:【\s*(参考答案|标准答案|答案|解析|详�
 INLINE_HEADER = re.compile(r'(?=【\s*(?:参考答案|标准答案|答案|解析|详解|分析|知识点|考点)\s*】)')
 EXPLICIT_STEP = re.compile(r'^(?:(?:推理步骤|计算步骤|解题步骤)(?=[一二三四五六七八九十\d:：]|$)|'
                            r'步骤[一二三四五六七八九十\d]|第[一二三四五六七八九十\d]+步)')
+REASONING = re.compile(r'^(?:根据|依据|由此|由题意|可知|可见|因此|所以|从而|综上|代入可得|联立可得)')
+QUESTION_TASK = re.compile(r'回答下列|请(?:回答|计算|说明|判断|填写|写出)|_{2,}|＿{2,}')
+ANSWER_NAMES = ('参考答案', '标准答案', '答案', 'reference answer', 'answer')
+ANALYSIS_NAMES = ('解析', '详解', '分析', 'analysis')
 SECTION = re.compile(r'^\s*(?:[一二三四五六七八九十]+[、.．]\s*)?(?P<kind>'
                      r'单项选择题|不定项选择题|多项选择题|非选择题|选择题|填空题|计算题|实验题|解答题|'
                      r'综合题|简答题|判断题)(?=\s|[（(：:（，,。]|$)')
@@ -20,6 +25,9 @@ NOTICE_ITEM = re.compile(r'^(?:答题前|作答选择题|非选择题必须|考�
 QUESTION_CUE = re.compile(r'[？?]|^(?:下列|以下|已知|如图|关于)')
 OPTION_START = re.compile(r'^\s*[A-D][.．、)]')
 FOOTER = re.compile(r'^\s*(?:试卷|答案)?\s*第\s*\d+\s*页.*共\s*\d+\s*页\s*$')
+NUMBERED_FOOTER = re.compile(r'^\s*(?:试卷|答案)?\s*第\s*(\d{1,3})\s*页\s*[/／·,，]?\s*共\s*(\d{1,3})\s*页\s*$')
+FILE_PAGE_RANGE = re.compile(r'^(.+?)[\s_\-（(]+(?:第\s*)?([1-9]\d{0,2})\s*[-–—~～至]\s*([1-9]\d{0,2})\s*[页)）]*\.pdf$', re.I)
+CONTINUED_SUBPART = re.compile(r'^\s*[②-⑳]')
 TOTAL = re.compile(r'(?:本试卷|全卷|本卷)[^。\n]{0,35}?(?:共|含有)\s*(\d{1,3})\s*(?:道题|小题|题)')
 
 
@@ -51,6 +59,45 @@ def paper_pages(pages, groups=()):
     return [page for paper in logical_papers(pages, groups) for page in paper]
 
 
+def printed_page_position(text):
+    footer = next((line for line in reversed(text.splitlines()) if line.strip()), '')
+    match = NUMBERED_FOOTER.fullmatch(footer)
+    return tuple(map(int, match.groups())) if match else None
+
+
+def suggest_paper_groups(pages, files, groups):
+    """Suggest a split for teacher confirmation when filenames and printed pages agree."""
+    assigned = {file_id for group in groups or () for file_id in group}
+    file_pages = {}
+    for page in pages:
+        file_pages.setdefault(page.file_id, []).append(page)
+    candidates = {}
+    for file in files:
+        match = FILE_PAGE_RANGE.fullmatch(file.name or '')
+        if file.file_id in assigned or not match:
+            continue
+        stem, first, last = match[1].casefold().strip(), int(match[2]), int(match[3])
+        ordered = sorted(file_pages.get(file.file_id, ()), key=lambda page: page.number)
+        size = last - first + 1
+        if size <= 0 or len(ordered) != size or file.page_count != size:
+            continue
+        positions = [printed_page_position(page.text) for page in ordered]
+        if not positions[0]:
+            continue
+        total = positions[0][1]
+        if (total < last or positions != [(number, total) for number in range(first, last + 1)]
+                or any(page.number != position for position, page in enumerate(ordered))):
+            continue
+        candidates.setdefault((stem, total), []).append((first, last, file.file_id))
+    result = []
+    for (_, total), parts in candidates.items():
+        parts.sort()
+        if (len(parts) >= 2 and parts[0][0] == 1 and parts[-1][1] == total
+                and all(left[1] + 1 == right[0] for left, right in pairwise(parts))):
+            result.append([file_id for _, _, file_id in parts])
+    return result
+
+
 def new_section(scope, label, page, index):
     return {'scope': scope, 'label': label, 'owner_page_id': page.page_id, 'start': index,
             'lines': [], 'entries': [], 'ambiguous': False, 'end': None,
@@ -63,6 +110,27 @@ def finishes_at(section, page, index):
         section['end'] = (page.page_id, index, boundary)
 
 
+def consecutive_pages(first, second):
+    return first.file_id != second.file_id or first.number + 1 == second.number
+
+
+def analysis_step(tail, lines, index, continuation):
+    if EXPLICIT_STEP.match(tail):
+        return True
+    if not REASONING.match(tail) or QUESTION_CUE.search(tail) or QUESTION_TASK.search(tail):
+        return False
+    # A formal question can use reasoning language in its stem. A choice or
+    # declared answer before the next heading/number anchors the new question.
+    remainder = (lines[position] for position in range(index + 1, len(lines)))
+    for following in chain(remainder, continuation):
+        if QUESTION.match(following) or SECTION.match(following) or NOTICE.match(following):
+            break
+        header = HEADER.match(following)
+        if OPTION_START.match(following) or header and (header[1] or header[2]).lower() in ANSWER_NAMES:
+            return False
+    return True
+
+
 def source_sections(pages, groups=(), unavailable=()):
     """Index formal questions with actual page positions and explicit gaps."""
     sections = {}
@@ -71,8 +139,8 @@ def source_sections(pages, groups=(), unavailable=()):
         scope, kind = f'{anchor}:0', ''
         current = previous = None
         in_analysis = notices = False
-        for page in paper:
-            if previous and previous.file_id == page.file_id and previous.number + 1 != page.number:
+        for page, following_page in pairwise(chain(paper, (None,))):
+            if previous and not consecutive_pages(previous, page):
                 current, in_analysis = None, False
             previous = page
             if page.page_id in unavailable or not page.text.strip():
@@ -81,14 +149,19 @@ def source_sections(pages, groups=(), unavailable=()):
                 current, in_analysis = None, False
                 continue
             lines = page.text.splitlines()
+            first_line = next(line for line in lines if line.strip())
+            starts_mid_subpart = current is None and bool(CONTINUED_SUBPART.match(first_line))
+            continuation = (following_page.text.splitlines() if following_page is not None
+                            and following_page.page_id not in unavailable and consecutive_pages(page, following_page)
+                            else ())
             headings = Counter()
-            visible = [line for line in lines if line.strip()]
-            extracted = (getattr(page, 'extracted', None) or {}).get('questions', [])
-            if (len(paper) == 1 and len(extracted) == 1 and visible and not HEADER.match(visible[0])
-                    and not any(QUESTION.match(line) or NOTICE.match(line) or SECTION.match(line) for line in visible)):
-                label = str(extracted[0].get('label', ''))
-                current = new_section(scope, label, page, 0)
-                sections[(scope, label)] = current
+            if len(paper) == 1 and not starts_mid_subpart and not HEADER.match(first_line) and not any(
+                    QUESTION.match(line) or NOTICE.match(line) or SECTION.match(line) for line in lines):
+                extracted = (getattr(page, 'extracted', None) or {}).get('questions', [])
+                if len(extracted) == 1:
+                    label = str(extracted[0].get('label', ''))
+                    current = new_section(scope, label, page, 0)
+                    sections[(scope, label)] = current
             for index, line in enumerate(lines):
                 if not line.strip() or FOOTER.match(line):
                     continue
@@ -99,6 +172,7 @@ def source_sections(pages, groups=(), unavailable=()):
                     headings[kind] += 1
                     scope = f'{anchor}:{page.page_id}:{kind}:{headings[kind]}'
                     current, in_analysis, notices = None, False, False
+                    starts_mid_subpart = False
                     continue
                 if NOTICE.match(line) and current is None:
                     notices = True
@@ -106,7 +180,12 @@ def source_sections(pages, groups=(), unavailable=()):
                 marker = QUESTION.match(line)
                 if marker:
                     label, tail = marker[1], line[marker.end():]
+                    parenthesized = line.lstrip().startswith(('(', '（'))
                     if current is None:
+                        # A page beginning within a circled detail is carrying
+                        # on a smaller question whose main number is absent.
+                        if starts_mid_subpart and parenthesized:
+                            continue
                         if NOTICE_ITEM.match(tail):
                             continue
                         if notices:
@@ -119,12 +198,13 @@ def source_sections(pages, groups=(), unavailable=()):
                     next_after_analysis = (in_analysis and current is not None and current['label'].isdigit()
                                            and int(label) == int(current['label']) + 1)
                     subpart = current is not None and (
-                        line.lstrip().startswith(('(', '（')) and not next_after_analysis
-                        or in_analysis and EXPLICIT_STEP.match(tail)
+                        parenthesized and not next_after_analysis
+                        or in_analysis and analysis_step(tail, lines, index, continuation)
                         or kind in ('非选择题', '实验题', '计算题', '综合题', '解答题')
                         and int(label) < min(10, int(current['label']) if current['label'].isdigit() else 0)
                     )
                     if not subpart:
+                        starts_mid_subpart = False
                         key = (scope, label)
                         finishes_at(current, page, index)
                         if HEADER.match(tail):
@@ -140,7 +220,8 @@ def source_sections(pages, groups=(), unavailable=()):
                         in_analysis = False
                 header = HEADER.match(line)
                 if header:
-                    in_analysis = (header[1] or header[2]).lower() in ('解析', '详解', '分析', 'analysis')
+                    final_header = HEADER.match(INLINE_HEADER.split(line)[-1]) or header
+                    in_analysis = (final_header[1] or final_header[2]).lower() in ANALYSIS_NAMES
                 if current is not None:
                     current['lines'].append((line, page))
                     current['entries'].append((line, page, index))
@@ -187,7 +268,7 @@ def source_metadata(section):
         header = HEADER.match(line)
         if header:
             name, tail = (header[1] or header[2]).lower(), header[3]
-            mode = ('answer' if name in ('参考答案', '标准答案', '答案', 'reference answer', 'answer')
+            mode = ('answer' if name in ANSWER_NAMES
                     else 'knowledge_points' if name in ('知识点', '考点', 'knowledge') else 'analysis')
             if mode == 'analysis' and values[mode] and name in ('详解', '分析'):
                 values[mode].append(line.strip())

@@ -62,9 +62,13 @@ test('paper actions use current page progress and labels even after partial publ
   assert.doesNotMatch(ui.text(summary),/批次 #1|#71/)
   assert.match(ui.text(summary),/已识别 1 \/ 2 页/)
   assert.match(ui.text(summary),/预计 3 题 · 已提取 1 题 · 已入库 1 题/)
-  assert.match(ui.text(summary),/2、3/)
-  assert.match(ui.text(summary),/试卷上半\.pdf · 第1页/)
-  assert.equal(ui.button('开始识别').props.disabled,true)
+  const details=ui.all(e=>e.type==='details'&&e.children.some(c=>c.type==='summary'&&ui.text(c).includes('处理详情')),summary)[0]
+  assert.ok(details)
+  assert.ok(!details.props.open)
+  assert.match(ui.text(details),/2、3/)
+  assert.match(ui.text(details),/文件1 · 第1页/)
+  assert.doesNotMatch(ui.text(summary),/试卷(?:上|下)半\.pdf/)
+  assert.equal(ui.button('开始识别'),undefined)
   assert.equal(ui.button('提取已识别题目').props.disabled,false)
   await click(ui,'提取已识别题目')
   await click(ui,'重试失败页')
@@ -90,11 +94,101 @@ test('paper grouping sends only confirmed groups in the order chosen by the teac
   const box=ui.all(e=>e.type==='input'&&e.props.value===7)[0]
   box.props['onUpdate:modelValue']([7,8]);await ui.flush()
   await click(ui,'将选中文件编为同一卷');await ui.flush()
-  const reorder=ui.all(e=>e.type==='button'&&e.props['aria-label']==='上移 试卷下半.pdf')[0]
+  const reorder=ui.all(e=>e.type==='button'&&e.props['aria-label']==='上移 文件2')[0]
   reorder.props.onClick();await ui.flush()
   await click(ui,'保存分卷顺序');await ui.flush()
   assert.deepEqual(changes,[{revision:1,groups:[[8,7]]}])
   assert.match(ui.text(ui.root),/已确认 1 组分卷/)
+ }finally{ui.unmount()}
+})
+
+test('continuous file suggestion needs confirmation and saved evidence can be refreshed with zero ready questions',async()=>{
+ const batch=paper({paper_groups:[]})
+ batch.progress=progress(batch,{can_extract:true,stale_evidence_pages:2,suggested_paper_groups:[[7,8]]})
+ const commands=[]
+ const ui=await mountOCR(async(path,options)=>{
+  if(options?.method==='POST'){
+   commands.push([path,JSON.parse(options.body)])
+   if(path.endsWith('/paper-groups'))return {...batch,revision:2,paper_groups:[[7,8]],progress:{...batch.progress,suggested_paper_groups:[]}}
+   return batch
+  }
+  return service(path,batch)
+ },settings)
+ try{
+  assert.match(ui.text(ui.root),/发现连续页码/)
+  await click(ui,'确认分卷顺序');await ui.flush()
+  assert.equal(commands.length,0)
+  assert.equal(ui.button('保存分卷顺序').props.disabled,false)
+  await click(ui,'保存分卷顺序');await ui.flush()
+  assert.deepEqual(commands[0],['/ocr/batches/1/paper-groups',{revision:1,groups:[[7,8]]}])
+  await click(ui,'更新图文并提取');await ui.flush()
+  assert.equal(commands[1][0],'/ocr/batches/1/extract')
+ }finally{ui.unmount()}
+})
+
+test('the main extraction action confirms a detected split before sending either command',async()=>{
+ const files=[{file_id:7,name:'化学试卷-1-12.pdf'},{file_id:8,name:'化学试卷-13-24.pdf'}]
+ const batch=paper({files,paper_groups:[],pages:[page(71,7),page(72,8)]})
+ batch.progress=progress(batch,{can_extract:true,stale_evidence_pages:2,suggested_paper_groups:[[7,8]]})
+ const commands=[]
+ const grouped={...batch,revision:3,paper_groups:[[7,8]],progress:{...batch.progress,suggested_paper_groups:[]}}
+ const ui=await mountOCR(async(path,options)=>{
+  if(options?.method==='POST'){
+   commands.push([path,JSON.parse(options.body)])
+   return path.endsWith('/paper-groups')?grouped:{...grouped,revision:4}
+  }
+  return service(path,batch)
+ },settings)
+ try{
+  await click(ui,'核对分卷并提取');await ui.flush()
+  assert.deepEqual(commands,[])
+  assert.match(ui.text(ui.root),/小问可能跨文件/)
+  await click(ui,'确认分卷并提取');await ui.flush()
+  assert.deepEqual(commands[0],['/ocr/batches/1/paper-groups',{revision:batch.revision,groups:[[7,8]]}])
+  assert.equal(commands[1][0],'/ocr/batches/1/extract')
+  assert.equal(commands[1][1].revision,3)
+ }finally{ui.unmount()}
+})
+
+test('a suggested split can still be extracted as independent papers by explicit choice',async()=>{
+ const batch=paper({files:[{file_id:7,name:'化学-1-12.pdf'},{file_id:8,name:'化学-13-24.pdf'}],
+  paper_groups:[],pages:[page(71,7),page(72,8)]})
+ batch.progress=progress(batch,{can_extract:true,suggested_paper_groups:[[7,8]]})
+ const commands=[]
+ const ui=await mountOCR(async(path,options)=>{
+  if(options?.method==='POST'){commands.push(path);return batch}
+  return service(path,batch)
+ },settings)
+ try{
+  await click(ui,'核对分卷并提取');await ui.flush()
+  assert.deepEqual(commands,[])
+  await click(ui,'按现有分组提取');await ui.flush()
+  assert.deepEqual(commands,['/ocr/batches/1/extract'])
+ }finally{ui.unmount()}
+})
+
+test('a 24-page split paper keeps filenames out of its compact original-page navigation',async()=>{
+ const title='二〇二六年度化学期末考试分卷核对用解析完整教学教研验收材料附加说明及来源编号'
+ const files=[{file_id:7,name:title+'上卷.pdf'},{file_id:8,name:title+'下卷.pdf'}]
+ const pages=files.flatMap((file,index)=>Array.from({length:12},(_,number)=>page(100+index*12+number,file.file_id,number)))
+ const batch=paper({name:files[0].name,files,pages})
+ batch.progress=progress(batch)
+ const calls=[]
+ const ui=await mountOCR(async(path)=>{calls.push(path);return service(path,batch)},settings)
+ try{
+  const controls=ui.all(e=>e.type==='select'&&e.props['aria-label']==='选择原页')
+  assert.equal(controls.length,1)
+  const [selector]=controls
+  const labels=selector.children.filter(e=>e.type==='option').map(ui.text)
+  assert.equal(labels.length,24)
+  assert.equal(labels[0],'文件1 · 第1页')
+  assert.equal(labels[12],'文件2 · 第1页')
+  assert.equal(ui.button('上一页').props.disabled,true)
+  await selector.props.onChange({target:{value:'123'}});await ui.flush()
+  assert.equal(ui.all(e=>e.type==='select'&&e.props['aria-label']==='选择原页')[0].props.value,123)
+  assert.equal(ui.button('下一页').props.disabled,true)
+  assert.ok(calls.includes('/ocr/pages/123/preview'))
+  for(const file of files)assert.ok(!ui.text(ui.root).includes(file.name))
  }finally{ui.unmount()}
 })
 
@@ -160,7 +254,7 @@ test('a late preview for the previous page cannot replace the selected page',asy
  try{
   const pending=poll(ui)
   await firstRequested
-  const switching=click(ui,'试卷下半.pdf · 第1页')
+  const switching=click(ui,'下一页')
   await secondRequested
   resolveFirst(new Blob(['previous page']));await pending
   resolveSecond(next.pages[1]);await switching
@@ -185,7 +279,9 @@ test('paper polling reloads only the requested draft and preserves the other pap
  },settings)
  try{
   const picks=()=>ui.all(e=>e.type==='div'&&e.props.class==='question-picks')[0].children.filter(e=>e.type==='button').map(ui.text)
-  assert.deepEqual(picks(),['第2题待核对试卷上半.pdf · 第1页','第1题已入库试卷下半.pdf · 第1页'])
+  assert.match(picks()[0],/第2题[\s\S]*待核对[\s\S]*文件1 · 第1页|第2题[\s\S]*文件1 · 第1页[\s\S]*待核对/)
+  assert.match(picks()[1],/第1题[\s\S]*已入库[\s\S]*文件2 · 第1页|第1题[\s\S]*文件2 · 第1页[\s\S]*已入库/)
+  assert.doesNotMatch(picks().join(' '),/\.pdf/)
   await click(ui,'第1题');await ui.flush()
   calls.length=0
   await poll(ui);await ui.flush()
@@ -273,5 +369,53 @@ test('an older paper poll cannot apply its result after navigating to another re
   const summary=ui.all(e=>e.props.class?.includes('ocr-batch-summary'))[0]
   assert.match(ui.text(summary),/另一份试卷/)
   assert.doesNotMatch(ui.text(summary),/处理失败|期末试卷/)
+ }finally{ui.unmount()}
+})
+
+test('a batch 404 removes the revoked filename immediately and refreshes authorized history',async()=>{
+ const initial=paper({active:true,name:'已撤销试卷.pdf'})
+ initial.progress=progress(initial)
+ const classPeer=paper({batch_id:2,name:'同班另一份试卷.pdf'})
+ const available=paper({batch_id:3,class_id:2,name:'仍可查看的试卷.pdf'})
+ let resolveHistory,revoked=false
+ const authorizedHistory=new Promise(resolve=>{resolveHistory=resolve})
+ const ui=await mountOCR(async path=>{
+  if(path.endsWith('?view=progress')){
+   revoked=true
+   throw Object.assign(new Error('材料或任教班级不存在'),{status:404})
+  }
+  if(revoked&&path.startsWith('/ocr/batches?'))return authorizedHistory
+  return service(path,initial,[initial,classPeer,available])
+ },settings)
+ try{
+  await poll(ui);await ui.flush()
+  assert.doesNotMatch(ui.location.search,/batch=/)
+  assert.doesNotMatch(ui.text(ui.root),/已撤销试卷/)
+  assert.ok(ui.button('仍可查看的试卷'))
+  resolveHistory({items:[available],total:1});await ui.flush()
+  assert.doesNotMatch(ui.text(ui.root),/同班另一份试卷/)
+  assert.match(ui.text(ui.root),/共1批/)
+ }finally{ui.unmount()}
+})
+
+test('a denied restore removes its saved undo label and leaves the other open batch intact',async()=>{
+ const active=paper({name:'当前试卷.pdf'})
+ const other=paper({batch_id:2,class_id:2,name:'已删除的试卷.pdf'})
+ let deleted=false
+ const ui=await mountOCR(async(path,options)=>{
+  if(path==='/ocr/batches/2'&&options?.method==='DELETE'){deleted=true;return {batch_id:2,revision:2}}
+  if(path==='/ocr/batches/2')return other
+  if(path==='/ocr/batches/2/restore')throw Object.assign(new Error('材料或任教班级不存在'),{status:404})
+  return service(path,active,deleted?[active]:[active,other])
+ },settings)
+ try{
+  await ui.all(e=>e.type==='button'&&e.props['aria-label']==='删除已删除的试卷')[0].props.onClick()
+  await click(ui,'确认删除批次');await ui.flush()
+  assert.ok(ui.button('撤销删除'))
+  await click(ui,'撤销删除');await ui.flush()
+  assert.match(ui.location.search,/batch=1/)
+  assert.ok(ui.button('当前试卷'))
+  assert.doesNotMatch(ui.text(ui.root),/已删除的试卷/)
+  assert.equal(ui.button('撤销删除'),undefined)
  }finally{ui.unmount()}
 })

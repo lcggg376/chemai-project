@@ -1,5 +1,5 @@
 import {formulaFieldComponent} from './formula-field-harness.js'
-import {questionOptionsComponent} from './question-options-harness.js'
+import {questionOptionsComponent,questionVisualsStub} from './question-options-harness.js'
 import {readFileSync} from 'node:fs'
 import {parse,compileScript} from '@vue/compiler-sfc'
 import * as Vue from 'vue'
@@ -8,7 +8,7 @@ import {render,ocrBlockText} from '../src/formula.js'
 export async function mountVisual(name,props,options={}){
  const revoked=[],urls={createObjectURL:()=>`blob:test-${++urls.count}`,revokeObjectURL:u=>revoked.push(u),count:0}
  const v={...Vue,vModelText:{beforeMount:(e,{value})=>e.props.value=value,beforeUpdate:(e,{value})=>e.props.value=value},vModelSelect:{},vModelCheckbox:{}}
- const visualStub={props:['content'],setup:p=>()=>p.content?Vue.h('span',{'data-visual':JSON.stringify(p.content)}):null}
+ const visualStub=questionVisualsStub(Vue)
  function compile(name,visual=visualStub){
   const {descriptor}=parse(readFileSync(new URL(`../src/${name}.vue`,import.meta.url),'utf8'))
   let code=compileScript(descriptor,{id:'visual-test',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content

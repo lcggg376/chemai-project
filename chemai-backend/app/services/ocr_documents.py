@@ -1,11 +1,13 @@
 """Authorized projections rebuilt from saved evidence, never provider calls."""
 from fastapi import HTTPException
 from pydantic import ValidationError
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import load_only
 
 from ..ocr_models import OCRBatch, OCRFile, OCRPage, OCREvidence, OCRJob, OCRQuestionDraft, OCRImportReceipt, OCRAudit
-from ..ocr_document import ContentDocument, VisualContent
+from ..ocr_document import ContentDocument, PROCESSOR_VERSION, VisualContent
 from ..ocr_schemas import PageEdit
+from ..question_contracts import rebase_visual_positions
 from .ocr_common import batch_guard, version, transaction, audit
 from .ocr_providers import BaiduOCR, ProviderError
 from . import ocr_pipeline
@@ -35,16 +37,76 @@ def rebuild(db, user, page_id):
         from .ocr_layout import suggest
         from .ocr_media import native_pdf_text, private_path
         native = result.get('native_pdf_lines')
-        if native is None and db.get(OCRBatch, page.batch_id).purpose == 'question_paper':
+        if db.get(OCRBatch, page.batch_id).purpose == 'question_paper':
             source = db.get(OCRFile, page.file_id)
             if source.media_type == 'application/pdf':
-                native = native_pdf_text(private_path(source.storage_key), page.number, result['size'])
+                native = native_pdf_text(private_path(source.storage_key), page.number, result['size']) or native
         if native:
-            doc = apply_pdf_text(doc, native)
+            doc = apply_pdf_text(doc, native, preview_path=private_path(page.preview_key))
         doc = suggest(private_path(page.preview_key), doc)
     doc['evidence_id'] = evidence.evidence_id
     return {'revision': page.revision, 'document': ContentDocument.model_validate(doc).model_dump(mode='json'),
             'text': '\n'.join(b['text'] for b in doc['blocks'])}
+
+
+def stale_paper_evidence_ids(db, batch):
+    """Identify saved Baidu evidence that can be projected without changing teacher text."""
+    if batch.purpose != 'question_paper' or batch.cancelled:
+        return ()
+    latest_id = (select(func.max(OCREvidence.evidence_id)).where(OCREvidence.page_id == OCRPage.page_id)
+                 .correlate(OCRPage).scalar_subquery())
+    edited = select(OCRAudit.audit_id).where(
+        OCRAudit.batch_id == batch.batch_id, OCRAudit.target_id == OCRPage.page_id,
+        OCRAudit.kind == 'page_edit', OCRAudit.created_at >= OCREvidence.created_at,
+        OCRAudit.detail['after'].as_string() == OCRPage.text,
+        OCRAudit.detail['before'].as_string() != OCRPage.text).exists()
+    version = OCRPage.content_document['processor_version'].as_string()
+    query = select(OCRPage.page_id).join(OCREvidence, OCREvidence.evidence_id == latest_id).where(
+        OCRPage.batch_id == batch.batch_id, OCRPage.preview_key.is_not(None), OCRPage.preview_key != '',
+        OCREvidence.provider == 'baidu:doc_analysis', func.json_type(OCREvidence.result, '$.raw') == 'object',
+        func.json_type(OCREvidence.result, '$.size') == 'array',
+        or_(version.is_(None), version != PROCESSOR_VERSION),
+        OCRPage.content_document['text_override'].as_string().is_(None), ~edited)
+    return tuple(db.scalars(query.order_by(OCRPage.page_id)))
+
+
+def build_paper_evidence_updates(db, user, batch):
+    """Prepare local rebuilds before starting the write transaction."""
+    updates = {}
+    for page_id in stale_paper_evidence_ids(db, batch):
+        try:
+            updates[page_id] = rebuild(db, user, page_id)
+        except HTTPException as error:
+            if error.status_code != 409:
+                raise
+        except (OSError, AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
+            # Invalid historical evidence stays available for manual recovery.
+            continue
+    return updates
+
+
+def apply_paper_evidence_updates(db, batch, candidates):
+    """Apply prepared projections if their source revision is still current."""
+    if not candidates:
+        return ()
+    candidates_ids = set(stale_paper_evidence_ids(db, batch)).intersection(candidates)
+    if not candidates_ids:
+        return ()
+    pages = list(db.scalars(select(OCRPage).options(load_only(
+        OCRPage.page_id, OCRPage.batch_id, OCRPage.revision, OCRPage.content_document, OCRPage.text,
+        OCRPage.needs_review)).where(OCRPage.page_id.in_(candidates_ids)).order_by(OCRPage.page_id)))
+    recognition = ocr_pipeline.current_recognition_jobs(db, batch, pages=pages)
+    changed = []
+    for page in pages:
+        candidate = candidates[page.page_id]
+        if (page.revision != candidate['revision'] or page.page_id in recognition
+                or candidate['document'].get('processor_version') != PROCESSOR_VERSION):
+            continue
+        page.content_document, page.text = candidate['document'], candidate['text']
+        page.revision += 1
+        page.needs_review = True
+        changed.append(page.page_id)
+    return tuple(changed)
 
 
 def adopt(db, user, page_id, expected):
@@ -58,6 +120,7 @@ def refresh_draft_content(db, user, page_id, expected):
     """Refresh derived visuals from saved evidence, preserving teacher work."""
     from copy import deepcopy
     from .ocr_layout import strip_visual_source_text
+    from .ocr_paper_context import draft_section, paper_source, preserved_stem_text, stem_visual_positions
     candidate = rebuild(db, user, page_id)
     with transaction(db):
         page = page_guard(db, user, page_id, expected)
@@ -81,6 +144,7 @@ def refresh_draft_content(db, user, page_id, expected):
         page.content_document, page.text = candidate['document'], candidate['text']
         page.revision += 1
         page.needs_review = True
+        sections = None
         before = []
         for draft in db.scalars(select(OCRQuestionDraft).where(OCRQuestionDraft.batch_id == batch.batch_id)):
             if not any(s['page_id'] == page_id for s in draft.sources):
@@ -90,16 +154,32 @@ def refresh_draft_content(db, user, page_id, expected):
             data = deepcopy(draft.data)
             refreshed_sources = {}
             if draft.field_origins.get('visual_content') != 'teacher':
-                visuals = []
                 for source in draft.sources:
                     original = page_guard(db, user, source['page_id'])
                     if original.batch_id != batch.batch_id:
                         raise HTTPException(409, '草稿来源不属于当前批次')
+                    refreshed_sources[original.page_id] = original
+                positions = {}
+                if data.get('question_type', 'choice') != 'choice':
+                    if sections is None:
+                        _, sections, _ = paper_source(db, batch, text_only=True)
+                    section = draft_section(draft, sections)
+                    if section and not section['ambiguous']:
+                        documents = {key: source.content_document or {} for key, source in refreshed_sources.items()}
+                        if draft.field_origins.get('content') != 'teacher':
+                            text = preserved_stem_text(section, documents)
+                            if text is not None:
+                                data['content'] = text
+                                for document in documents.values():
+                                    data = strip_visual_source_text(data, document)
+                        positions = stem_visual_positions(section, documents, data.get('content'))
+                visuals = []
+                for original in refreshed_sources.values():
                     try:
-                        visuals.extend(ocr_pipeline.materialize_page_visuals(db, user, original, draft.label))
+                        visuals.extend(ocr_pipeline.materialize_page_visuals(
+                            db, user, original, draft.label, positions=positions.get(original.page_id)))
                     except ProviderError as error:
                         raise HTTPException(422, '本题图表数量超限，请先调整原页区域') from error
-                    refreshed_sources[original.page_id] = original
                     if len(visuals) > 20:
                         raise HTTPException(422, '每题最多保留20个图表，请先调整原页区域')
                 if visuals:
@@ -109,7 +189,9 @@ def refresh_draft_content(db, user, page_id, expected):
                         raise HTTPException(422, '本题图表内容超限，请先调整原页区域') from error
                     data['visual_content'] = {'blocks': visuals}
                     if draft.field_origins.get('content') != 'teacher':
+                        before_content = data.get('content')
                         data = strip_visual_source_text(data, page.content_document, previous_document)
+                        data['visual_content'] = rebase_visual_positions(data['visual_content'], before_content, data.get('content'))
             before.append({'draft_id': draft.draft_id, 'revision': draft.revision,
                            'content': draft.data.get('content'), 'visual_content': draft.data.get('visual_content'),
                            'sources': deepcopy(draft.sources)})

@@ -4,13 +4,13 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from ..auth import owned_banks
 from ..models import ExamBank
-from ..ocr_models import OCRQuestionDraft, OCRImportReceipt, OCRPage
-from ..question_contracts import QuestionData
+from ..ocr_models import OCRAudit, OCRQuestionDraft, OCRImportReceipt, OCRPage
+from ..question_contracts import QuestionData, rebase_visual_positions
 from .question_authoring import run_audit
 from .ocr_common import transaction, digest, batch_guard, version, audit
 from .ocr_grading import checked_question
 from .ocr_metadata import logical_papers
-from .ocr_paper_context import draft_section, paper_source, section_fingerprint
+from .ocr_paper_context import draft_section, paper_source, scoped_regions, section_fingerprint, stem_visual_positions
 
 
 def guard(db, user, draft_id):
@@ -51,6 +51,56 @@ def draft_scope(draft, sections, page_scopes):
     return next(iter(scopes)) if len(scopes) == 1 else None
 
 
+def adopted_region_fingerprint(db, draft, section):
+    """Advance a derivation only across recorded region edits on its sources."""
+    if section is None or section['ambiguous'] or section['end'] is None:
+        return None
+    recorded = {source['page_id']: source['revision'] for source in draft.sources}
+    current = {page.page_id: page.revision for _, page in section['lines']}
+    previous = {page_id: recorded.get(page_id, revision) for page_id, revision in current.items()}
+    if section_fingerprint(section, revisions=previous) != draft.source_fingerprint:
+        return None
+    changed = {page_id for page_id, revision in current.items() if revision != previous[page_id]}
+    if changed:
+        region_revisions = {page_id: set() for page_id in changed}
+        revision_field = OCRAudit.detail['region_revision'].as_integer()
+        for page_id, revision in db.execute(select(OCRAudit.target_id, revision_field).where(
+                OCRAudit.batch_id == draft.batch_id, OCRAudit.kind == 'page_edit',
+                OCRAudit.target_id.in_(changed), revision_field.is_not(None))):
+            if previous[page_id] < revision <= current[page_id]:
+                region_revisions[page_id].add(revision)
+        if any(len(revisions) != current[page_id] - previous[page_id]
+               for page_id, revisions in region_revisions.items()):
+            return None
+    return section_fingerprint(section)
+
+
+def planned_picture_regions(pages, label, section, sections):
+    planned = []
+    for page in pages:
+        document = page.content_document or {}
+        confirmed = [region for region in document.get('regions', [])
+                     if region['confirmed'] and region['question_label'] == label]
+        if not confirmed:
+            continue
+        occurrences = {key: {index for _, source, index in candidate['entries']
+                             if source.page_id == page.page_id}
+                       for key, candidate in sections.items() if candidate['label'] == label}
+        occurrences = {key: indices for key, indices in occurrences.items() if indices}
+        target = (section['scope'], label) if section else None
+        if len(occurrences) > 1:
+            known_ids = {region['id'] for region in scoped_regions(page, document, {label}, sections)}
+            if target not in occurrences or any(region['id'] not in known_ids for region in confirmed):
+                raise HTTPException(409, '同页有相同题号的不同题目，请核对图片区域与题目的位置')
+            selected_ids = {region['id'] for region in scoped_regions(
+                page, document, {label}, sections, occurrences[target])}
+            confirmed = [region for region in confirmed if region['id'] in selected_ids]
+        elif occurrences and target and target not in occurrences:
+            continue
+        planned.extend((page, region) for region in confirmed)
+    return planned
+
+
 def edit(db, user, batch_id, data, draft_id=None):
     if len(json.dumps(data.data, ensure_ascii=False)) > 80000 or set(data.data) - set(QuestionData.model_fields):
         raise HTTPException(422, '题目字段超限或不受支持')
@@ -73,19 +123,36 @@ def edit(db, user, batch_id, data, draft_id=None):
         pages = list(db.scalars(select(OCRPage).where(OCRPage.batch_id == batch_id, OCRPage.page_id.in_(source_ids))))
         if len(pages) != len(source_ids):
             raise HTTPException(404, '来源页面不存在')
-        if 'visual_content' not in data.data and draft.data.get('visual_content'):
+        previous_sources = {source['page_id']: source for source in draft.sources}
+        same_source = draft.label == data.label and set(previous_sources) == set(source_ids)
+        keep_derived_sources = same_source and bool(draft.source_fingerprint)
+        retain_visuals = ('visual_content' not in data.data and draft.data.get('visual_content')
+                          and not data.replace_visuals_from_sources)
+        if retain_visuals:
             data.data = {**data.data, 'visual_content': draft.data['visual_content']}
         if data.replace_visuals_from_sources:
             from .question_visuals import create as create_asset
-            planned = [(page, region) for page in pages for region in (page.content_document or {}).get('regions', [])
-                       if region['confirmed'] and region['question_label'].strip() == data.label]
+            _, sections, _ = paper_source(db, batch, text_only=True)
+            section = draft_section(draft, sections) if same_source else None
+            planned = planned_picture_regions(pages, data.label, section, sections)
             if len(planned) > 20:
                 raise HTTPException(422, '每题最多关联20个图片或表格区域')
+            positions = {}
+            if section and not section['ambiguous'] and data.data.get('question_type', 'choice') != 'choice':
+                documents = {page.page_id: page.content_document or {} for page in pages}
+                positions = stem_visual_positions(section, documents, data.data.get('content'))
             visuals = []
             for page, region in planned:
                 ident = create_asset(db, user, page.page_id, region['id'], page.revision, atomic=False)
-                visuals.append({'asset_id': ident, 'slot': region['slot'], 'kind': region['kind'], 'table': region.get('table')})
+                block = {'asset_id': ident, 'slot': region['slot'], 'kind': region['kind'], 'table': region.get('table')}
+                page_positions = positions.get(page.page_id, {})
+                if region['id'] in page_positions:
+                    block['after_line'] = page_positions[region['id']]
+                visuals.append(block)
             data.data = {**data.data, 'visual_content': {'blocks': visuals}}
+            if keep_derived_sources and (signature := adopted_region_fingerprint(db, draft, section)):
+                draft.source_fingerprint = signature
+                keep_derived_sources = False
         if 'visual_content' in data.data:
             from .question_visuals import validate_assets
             try:
@@ -94,17 +161,20 @@ def edit(db, user, batch_id, data, draft_id=None):
                 raise HTTPException(422, '试题图文引用不合法') from None
         if len(json.dumps(data.data, ensure_ascii=False)) > 80000:
             raise HTTPException(422, '图文题目内容超限，请缩减表格文字或分题保存')
-        previous_sources = {source['page_id']: source for source in draft.sources}
         origins = dict(draft.field_origins)
         for name, value in data.data.items():
             if name not in draft.data or value != draft.data[name]:
                 origins[name] = 'teacher'
+        if retain_visuals:
+            data.data['visual_content'] = rebase_visual_positions(
+                data.data['visual_content'], draft.data.get('content'), data.data.get('content'))
         draft.field_origins = {name: origins.get(name, 'teacher') for name in data.data}
-        if draft.label != data.label or set(previous_sources) != set(source_ids):
+        if not same_source:
             draft.source_fingerprint, draft.paper_scope = None, None
         draft.data, draft.label = data.data, data.label
-        draft.sources = [{**(previous_sources.get(page.page_id) or {'page_id': page.page_id, 'origin': 'teacher'}),
-                          'revision': page.revision, 'snippet': page.text[:2000]} for page in pages]
+        if not keep_derived_sources:
+            draft.sources = [{**(previous_sources.get(page.page_id) or {'page_id': page.page_id, 'origin': 'teacher'}),
+                              'revision': page.revision, 'snippet': page.text[:2000]} for page in pages]
         draft.audit, draft.audit_hash = None, None
         draft.revision += 1
         batch.revision += 1

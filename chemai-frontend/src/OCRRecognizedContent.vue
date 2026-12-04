@@ -33,7 +33,7 @@ const conflicts=computed(()=>pdfChecks.value.filter(check=>check.status==='needs
     <div class="answer-heading"><b>第{{item.label}}题 · {{item.studentName}}</b><span>{{item.confirmed?'已确认':'待核对'}}</span></div>
     <div class="answer-pair"><div><small>学生作答</small><div class="formula-text" v-html="render(item.studentAnswer||(item.blankConfirmed?'教师已确认空白':'未识别到作答，需核对原页'))"></div></div><div><small>试卷标准答案</small><div class="formula-text" v-html="render(item.question.standardAnswer||'尚未配置')"></div></div></div>
     <p v-if="item.sourceScope==='sheet'" class="muted small">此作答属于当前学生页组，具体来源页尚未确定。</p>
-    <details class="question-reference"><summary>查看题干与选项</summary><div class="formula-text" v-html="render(item.question.content)"></div><QuestionVisuals :content="item.question.visual_content" :api="api" slot="content"/><QuestionOptions :options="item.question.options" :content="item.question.visual_content" :api="api"/><p v-if="!item.question.options.length&&item.question.optionsText" class="formula-text" v-html="render(item.question.optionsText)"></p></details>
+    <details class="question-reference"><summary>查看题干与选项</summary><QuestionVisuals :stem="item.question.content" :content="item.question.visual_content" :api="api" slot="content"/><QuestionOptions :options="item.question.options" :content="item.question.visual_content" :api="api"/><p v-if="!item.question.options.length&&item.question.optionsText" class="formula-text" v-html="render(item.question.optionsText)"></p></details>
    </article>
   </section>
   <section v-if="review.unverifiedAnswers.length&&!review.linkedAnswers.length" class="recognized-answers">
@@ -43,7 +43,7 @@ const conflicts=computed(()=>pdfChecks.value.filter(check=>check.status==='needs
   <section v-if="question" class="recognized-questions">
    <div class="recognized-heading"><h3>识别到的试卷题目</h3><span class="muted small">{{review.questions.length}}题 · 待核对</span></div>
    <div class="recognized-picker" aria-label="查看识别题目"><button v-for="(item,i) in review.questions" :key="item.id" type="button" :aria-pressed="selected===i" @click="selected=i">第{{item.label}}题</button></div>
-   <div class="question-part"><small>题干</small><div class="formula-text" v-html="render(question.content||'未提取到题干')"></div><QuestionVisuals :content="question.visual_content" :api="api" slot="content"/></div>
+   <div class="question-part"><small>题干</small><QuestionVisuals :stem="question.content||'未提取到题干'" :content="question.visual_content" :api="api" slot="content"/></div>
    <div v-if="question.options.length||question.optionsText" class="question-part"><small>选项</small><QuestionOptions :options="question.options" :content="question.visual_content" :api="api"/><p v-if="!question.options.length" class="formula-text" v-html="render(question.optionsText)"></p></div>
    <div class="question-part reference-answer"><small>原卷标准答案 · 待核对</small><div class="formula-text" v-html="render(question.standardAnswer||'原识别结果未提供')"></div></div>
    <details v-if="question.analysis" class="question-reference"><summary>识别到的解析</summary><div class="formula-text" v-html="render(question.analysis)"></div></details>

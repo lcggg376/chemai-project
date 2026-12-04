@@ -1,4 +1,4 @@
-import {questionOptionsComponent} from './question-options-harness.js'
+import {questionOptionsComponent,questionVisualsStub} from './question-options-harness.js'
 import {render} from '../src/formula.js'
 import {formulaFieldComponent} from './formula-field-harness.js'
 import {workbenchTab,workbenchURL} from '../src/workbenchRoutes.js'
@@ -33,10 +33,10 @@ export async function mountWorkbench(request=async()=>({}),path='/workbench',rol
   const {descriptor}=parse(readFileSync(new URL('../src/App.vue',import.meta.url),'utf8'))
   let code=compileScript(descriptor,{id:'qa',inlineTemplate:true,templateOptions:{compilerOptions:{hoistStatic:false}}}).content
   code=code.replace(/import\s*\{([^}]+)\}\s*from\s*['"]vue['"]/g,(_,names)=>`const {${names.replace(/\s+as\s+/g,':')}}=Vue`)
-    .replace(/import[^\n]+from[^\n]+/g,'').replace(/import\s+['"][^'"\n]+['"]/g,'').replace('export default','const QuestionVisuals={render:()=>null};const QuestionOptions=questionOptionsComponent(Vue,QuestionVisuals);return')
+    .replace(/import[^\n]+from[^\n]+/g,'').replace(/import\s+['"][^'"\n]+['"]/g,'').replace('export default','const QuestionOptions=questionOptionsComponent(Vue,QuestionVisuals);return')
   const ocrStub={props:['initialPurpose','embedded'],render(){return Vue.h('div',{class:'ocr-stub','data-purpose':this.initialPurpose,'data-embedded':this.embedded})}}
-  const component=new Function('questionOptionsComponent','workbenchTab','workbenchURL','createApiClient','Vue','FormulaField','render','BankManager','DiagnosisWorkbench','PracticeWorkbench','ReviewWorkbench','ExamList','sessionStorage','location','history','window','fetch',code)(
-    questionOptionsComponent,workbenchTab,workbenchURL,createApiClient,{...Vue,defineAsyncComponent:()=>ocrStub,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},formulaFieldComponent(Vue),render,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},{render:()=>Vue.h('div',{class:'practice-stub'})},{render:()=>Vue.h('div',{class:'review-stub'})},{render:()=>Vue.h('div',{class:'exam-list-stub'})},sessionStorage,location,history,window,fetch)
+  const component=new Function('questionOptionsComponent','QuestionVisuals','workbenchTab','workbenchURL','createApiClient','Vue','FormulaField','render','BankManager','DiagnosisWorkbench','PracticeWorkbench','ReviewWorkbench','ExamList','sessionStorage','location','history','window','fetch',code)(
+    questionOptionsComponent,questionVisualsStub(Vue),workbenchTab,workbenchURL,createApiClient,{...Vue,defineAsyncComponent:()=>ocrStub,vModelText:{beforeMount:(el,{value})=>el.props.value=value,beforeUpdate:(el,{value})=>el.props.value=value},vModelSelect:{},vModelCheckbox:{}},formulaFieldComponent(Vue),render,{render:()=>Vue.h('div',{class:'bank-stub'})},{render:()=>Vue.h('div',{class:'diagnosis-stub'})},{render:()=>Vue.h('div',{class:'practice-stub'})},{render:()=>Vue.h('div',{class:'review-stub'})},{render:()=>Vue.h('div',{class:'exam-list-stub'})},sessionStorage,location,history,window,fetch)
   const node=(type,text='')=>({type,text,props:{},children:[],parent:null})
   const detach=el=>{if(el.parent){const siblings=el.parent.children;siblings.splice(siblings.indexOf(el),1);el.parent=null}}
   const renderer=Vue.createRenderer({

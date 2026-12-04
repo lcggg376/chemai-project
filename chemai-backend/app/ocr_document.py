@@ -4,6 +4,9 @@ from typing import Literal, Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
 
+PROCESSOR_VERSION = '4'
+
+
 class ContentModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -53,6 +56,7 @@ class VisualBlock(ContentModel):
     kind: Literal['image', 'table'] = 'image'
     caption: str = Field(default='', max_length=1000)
     table: TableContent | None = None
+    after_line: int | None = Field(default=None, ge=-1, le=19999, strict=True, exclude_if=lambda value: value is None)
 
 
 class VisualContent(ContentModel):
@@ -109,7 +113,7 @@ class TableLayout(ContentModel):
 
 class ContentDocument(ContentModel):
     schema_version: Literal[1] = 1
-    processor_version: Literal['1'] = '1'
+    processor_version: Literal['1', '2', '3', '4'] = PROCESSOR_VERSION
     evidence_id: int | None = Field(default=None, gt=0)
     size: tuple[int, int]
     direction: int | None = None

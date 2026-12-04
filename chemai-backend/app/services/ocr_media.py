@@ -186,8 +186,13 @@ def _pdf_text_lines(pdfium, page, size):
 def _append_pdf_line(lines, glyphs):
     source = ''.join(char for char, _ in glyphs)
     text = source.strip()
-    boxes = [box for char, box in glyphs if not char.isspace()]
-    if not 0 < len(text) <= 512 or not all(boxes):
+    if not 0 < len(text) <= 512 or any(box is None and not char.isspace() and char not in '_＿'
+                                        for char, box in glyphs):
+        return
+    # A PDF can encode an answer rule as mapped underscores with zero-height
+    # glyph boxes. Use the surrounding glyphs to locate that text line.
+    boxes = [box for _, box in glyphs if box is not None]
+    if not boxes:
         return
     x0, y0, x1, y1 = zip(*boxes)
     left, top, right, bottom = min(x0), min(y0), max(x1), max(y1)
