@@ -1,5 +1,6 @@
 """Recoverable OCR pipeline. External work never holds a SQLite write lock."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import nullcontext
 from datetime import timedelta
 import hashlib
 import json
@@ -8,21 +9,29 @@ import re
 from pathlib import Path
 import secrets
 import threading
+import time
 from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import select, func, or_, and_
+from sqlalchemy.orm import load_only
 from starlette.concurrency import run_in_threadpool
 
 from ..auth import load_principal
 from ..database import utcnow
 from ..models import Student, ExamPaper, ExamRecord, DiagnosisJob
 from ..ocr_models import (OCRBatch, OCRFile, OCRPage, OCREvidence, OCRJob, OCRSheet, OCRSheetPage,
-                          OCRQuestionDraft, OCRAnswerDraft, OCRPaperConfiguration, OCRAudit)
+                          OCRQuestionDraft, OCRAnswerDraft, OCRPaperConfiguration, OCRAudit, OCRImportReceipt)
 from .ocr_common import (transaction, digest, batch_guard, sheet_guard, check_class, version,
                          audit, answers, invalidate, sheet_fingerprint)
 from . import ocr_media as media, ocr_providers as providers, ocr_grading as grading
+
+
+OCR_WORKERS = 5
+_IDLE_POLL_SECONDS = 1
+_PAPER_RATE_RETRIES = 3
+_PAPER_MAX_RETRY_DELAY = 300
 
 
 def enqueue(db, batch, kind, target_key, payload, **ids):
@@ -38,67 +47,75 @@ def enqueue(db, batch, kind, target_key, payload, **ids):
     return job
 
 
-def enqueue_paper_extractions(db, batch, file_id, affected_page_id=None):
-    """Wait for the entire file's OCR before assigning a continuation to its start."""
-    from .ocr_paper_context import question_context
-    pages = list(db.scalars(select(OCRPage).where(OCRPage.file_id == file_id).order_by(OCRPage.number)))
-    file = db.get(OCRFile, file_id)
-    if len(pages) != file.page_count or [p.number for p in pages] != list(range(file.page_count)):
-        return None
-    if any(not p.preview_key or not (p.provider or p.text.strip()) for p in pages):
-        return None
-    by_id = {str(p.page_id): p for p in pages}
-    latest_document = db.scalar(select(OCRJob).where(OCRJob.batch_id == batch.batch_id,
-        OCRJob.file_id == file_id, OCRJob.kind == 'document', OCRJob.generation == batch.generation,
-        OCRJob.state != 'cancelled').order_by(OCRJob.job_id.desc()).limit(1))
-    if latest_document and (latest_document.state == 'pending' or any(by_id[key].revision <= revision
-            for key, revision in latest_document.payload['revisions'].items() if key in by_id)):
-        # Failed refresh OCR must not make cached text from an earlier run look
-        # like a completed page in the new document recognition.
-        return None
-    for task in db.scalars(select(OCRJob).where(OCRJob.batch_id == batch.batch_id,
-            OCRJob.kind.in_(['document', 'ocr']), OCRJob.state.in_(['pending', 'running']),
-            OCRJob.generation == batch.generation)):
-        if task.kind == 'ocr' and str(task.page_id) in by_id:
-            if by_id[str(task.page_id)].revision == task.payload['revision']:
-                return None
-        if task.kind == 'document' and task.file_id == file_id:
-            # A running document task can have old text from a preceding run.
-            # Every page must actually advance before any extraction is queued.
-            if task.state == 'pending' or any(by_id[key].revision <= revision
-                    for key, revision in task.payload['revisions'].items() if key in by_id):
-                return None
+def enqueue_paper_extractions(db, batch, file_id=None, affected_page_id=None):
+    """Queue only closed questions, in groups that share an owner and section."""
+    from .ocr_paper_context import (
+        boundary_revisions, paper_source, question_context, section_fingerprint, standalone_unnumbered_pages,
+    )
+    pages, sections, unavailable = paper_source(db, batch)
+    by_id = {page.page_id: page for page in pages}
+    seen = {draft.source_fingerprint for draft in db.scalars(select(OCRQuestionDraft).where(
+        OCRQuestionDraft.batch_id == batch.batch_id)) if draft.source_fingerprint}
+    for payload in db.scalars(select(OCRJob.payload).where(OCRJob.batch_id == batch.batch_id,
+            OCRJob.kind == 'extract', OCRJob.generation == batch.generation,
+            OCRJob.state.in_(('pending', 'running')))):
+        if all(int(key) in by_id and by_id[int(key)].revision == revision
+               for key, revision in payload.get('boundary_revisions', {}).items()):
+            seen.update(payload.get('question_versions', {}).values())
+    groups = {}
+    for section in sections.values():
+        owner = by_id[section['owner_page_id']]
+        if file_id is not None and owner.file_id != file_id:
+            continue
+        if section['ambiguous'] or section['end'] is None:
+            continue
+        if affected_page_id is not None and section['end'][0] != affected_page_id and not any(
+                page.page_id == affected_page_id for _, page in section['lines']):
+            continue
+        signature = section_fingerprint(section)
+        if signature not in seen:
+            groups.setdefault((owner.page_id, section['scope']), {})[section['label']] = signature
+    # A single unnumbered question image can still be interpreted explicitly.
+    for page in standalone_unnumbered_pages(pages, sections, unavailable, batch.paper_groups):
+        if ((file_id is None or file_id == page.file_id)
+                and (affected_page_id is None or affected_page_id == page.page_id)):
+            groups[(page.page_id, None)] = {}
     jobs = []
-    file_revisions = {str(p.page_id): p.revision for p in pages}
-    for page in pages:
-        context = question_context(page, pages)
-        revisions = {str(p.page_id): p.revision for p in context['sources']}
-        if not revisions or affected_page_id is not None and str(affected_page_id) not in revisions:
-            continue
-        previous = db.scalar(select(OCRJob).where(OCRJob.batch_id == batch.batch_id,
-            OCRJob.kind == 'extract', OCRJob.page_id == page.page_id, OCRJob.generation == batch.generation)
-            .order_by(OCRJob.job_id.desc()).limit(1))
-        if (previous and previous.state == 'succeeded'
-                and previous.payload.get('source_revisions') == revisions
-                and previous.payload.get('owned_labels') == context['labels']
-                and previous.payload.get('ambiguous_labels', []) == context['ambiguous_labels']):
-            # Other questions in this file may have changed. Its most recent
-            # successful projection is still the current one, so no paid rerun.
-            jobs.append(previous)
-            continue
-        jobs.append(enqueue(db, batch, 'extract', f'page:{page.page_id}', {
-            'revision': page.revision, 'source_revisions': revisions, 'owned_labels': context['labels'],
-            'ambiguous_labels': context['ambiguous_labels'], 'file_revisions': file_revisions},
-            page_id=page.page_id))
+    for (page_id, scope), signatures in groups.items():
+        page = by_id[page_id]
+        context = question_context(page, pages, sections=sections, scope=scope,
+                                   selected=signatures if scope is not None else None)
+        job = enqueue(db, batch, 'extract', f'page:{page_id}:{scope or "single"}', {
+            'revision': page.revision, 'paper_context': scope, 'question_versions': signatures,
+            'boundary_revisions': boundary_revisions(context['owned'], by_id),
+            'source_revisions': {str(p.page_id): p.revision for p in context['sources']},
+            'owned_labels': context['labels']}, page_id=page_id)
+        if job.state in ('failed', 'cancelled'):
+            job.state, job.error_code, job.result = 'pending', None, None
+            job.token, job.lease_until = None, None
+        jobs.append(job)
     return jobs
 
 
 def enqueue_page_extraction(db, batch, page):
     if batch.purpose == 'question_paper':
-        # A boundary edit can remove this page from its former owner's context.
-        # Recompute all owners; unchanged payloads deduplicate without model calls.
-        return enqueue_paper_extractions(db, batch, page.file_id)
+        return enqueue_paper_extractions(db, batch, affected_page_id=page.page_id)
     return [enqueue(db, batch, 'extract', f'page:{page.page_id}', {'revision': page.revision}, page_id=page.page_id)]
+
+
+def extract_paper(db, user, batch_id, data):
+    with transaction(db):
+        batch = batch_guard(db, user, batch_id, True)
+        if batch.purpose != 'question_paper':
+            raise HTTPException(409, '请选择试卷导入用途')
+        prior = select(OCRAudit.audit_id).where(OCRAudit.batch_id == batch_id,
+            OCRAudit.kind == 'paper_extract', OCRAudit.detail['request_key'].as_string() == data.request_key)
+        if db.scalar(prior.limit(1)) is not None:
+            return
+        version(batch, data.revision)
+        enqueue_paper_extractions(db, batch)
+        audit(db, user, batch_id, 'paper_extract', batch_id, {'request_key': data.request_key})
+        batch.revision += 1
 
 
 async def upload(db, user, files, class_id, purpose, request_key, reprocess=False):
@@ -170,6 +187,31 @@ async def upload(db, user, files, class_id, purpose, request_key, reprocess=Fals
             await file.close()
 
 
+def current_recognition_jobs(db, batch, *, pages=None, jobs=None):
+    """Return current wait/failure only, preserving successful historical evidence."""
+    if pages is None:
+        pages = db.scalars(select(OCRPage).where(OCRPage.batch_id == batch.batch_id))
+    revisions = {page.page_id: page.revision for page in pages}
+    if jobs is None:
+        jobs = db.scalars(select(OCRJob).options(load_only(OCRJob.job_id, OCRJob.kind, OCRJob.generation,
+            OCRJob.state, OCRJob.page_id, OCRJob.payload, OCRJob.retry_at, OCRJob.error_code)).where(
+            OCRJob.batch_id == batch.batch_id, OCRJob.kind.in_(['document', 'ocr']),
+            OCRJob.generation == batch.generation, OCRJob.state.in_(('pending', 'running', 'failed'))))
+    current_jobs = {}
+    for job in sorted(jobs, key=lambda item: item.job_id):
+        if job.generation != batch.generation or job.state not in ('pending', 'running', 'failed'):
+            continue
+        if job.kind == 'ocr' and job.page_id in revisions:
+            if job.payload['revision'] == revisions[job.page_id]:
+                current_jobs[job.page_id] = job
+        elif job.kind == 'document':
+            for key, revision in job.payload['revisions'].items():
+                page_id = int(key)
+                if revisions.get(page_id) == revision:
+                    current_jobs[page_id] = job
+    return current_jobs
+
+
 def recognize(db, user, batch_id, data):
     with transaction(db):
         batch = batch_guard(db, user, batch_id, True)
@@ -178,6 +220,24 @@ def recognize(db, user, batch_id, data):
                 OCRJob.payload['request_key'].as_string() == data.request_key)):
             return
         version(batch, data.revision)
+        if batch.purpose == 'question_paper':
+            from .ocr_metadata import paper_pages
+            pages = list(db.scalars(select(OCRPage).join(OCRFile, OCRPage.file_id == OCRFile.file_id)
+                .where(OCRPage.batch_id == batch_id).order_by(OCRFile.position, OCRPage.number)))
+            if not pages or any(not page.preview_key for page in pages):
+                raise HTTPException(409, '请等待页面预览就绪，失败页可重试')
+            current_jobs = current_recognition_jobs(db, batch, pages=pages)
+            waiting = {}
+            for page in paper_pages(pages, batch.paper_groups):
+                if page.page_id not in current_jobs and not (page.provider or page.text.strip()):
+                    waiting.setdefault(page.file_id, {})[str(page.page_id)] = page.revision
+            for file_id, revisions in waiting.items():
+                enqueue(db, batch, 'document', f'file:{file_id}',
+                        {'revisions': revisions, 'request_key': data.request_key}, file_id=file_id)
+            if waiting:
+                batch.session_state = 'PREVIEWING'
+                batch.revision += 1
+            return
         if db.scalar(select(OCRJob.job_id).where(OCRJob.batch_id == batch_id, OCRJob.state.in_(['pending', 'running'])).limit(1)):
             raise HTTPException(409, '当前仍有处理任务，请等待完成或明确取消')
         if db.scalar(select(OCRSheet.sheet_id).where(OCRSheet.batch_id == batch_id, OCRSheet.record_id.is_not(None)).limit(1)):
@@ -234,13 +294,33 @@ def convert_to_question_paper(db, user, batch_id, data):
         batch.generation += 1
         batch.revision += 1
         batch.session_state = 'PREVIEWING'
-        for file_id in {p.file_id for p in pages}:
-            enqueue_paper_extractions(db, batch, file_id)
+        enqueue_paper_extractions(db, batch)
+
+
+def recognition_retryable(job):
+    return job.state == 'failed' and job.error_code not in (
+        'permission_changed', 'cancelled_or_changed', 'baidu_response_too_large')
 
 
 def retry(db, user, batch_id, data):
     with transaction(db):
         batch = batch_guard(db, user, batch_id, True)
+        if batch.purpose == 'question_paper':
+            pages = list(db.scalars(select(OCRPage).where(OCRPage.batch_id == batch_id)))
+            jobs = current_recognition_jobs(db, batch, pages=pages)
+            retryable = {job for job in jobs.values() if recognition_retryable(job)}
+            unprepared = {page.file_id for page in pages if not page.preview_key}
+            if unprepared:
+                retryable.update(db.scalars(select(OCRJob).where(OCRJob.batch_id == batch_id,
+                    OCRJob.kind == 'prepare', OCRJob.state == 'failed', OCRJob.generation == batch.generation,
+                    OCRJob.file_id.in_(unprepared), OCRJob.error_code != 'permission_changed')))
+            if retryable:
+                version(batch, data.revision)
+                for job in retryable:
+                    job.state, job.error_code, job.token, job.lease_until = 'pending', None, None, None
+                    job.retry_at, job.rate_retries = None, 0
+                batch.revision += 1
+            return
         version(batch, data.revision)
         jobs = list(db.scalars(select(OCRJob).where(OCRJob.batch_id == batch_id, OCRJob.state == 'failed')))
         for job in jobs:
@@ -324,7 +404,9 @@ def edit_page(db, user, page_id, data, document=None, extract=True):
         page.revision += 1
         page.needs_review = True
         for draft in db.scalars(select(OCRQuestionDraft).where(OCRQuestionDraft.batch_id == page.batch_id)):
-            if any(source['page_id'] == page_id for source in draft.sources):
+            if (any(source['page_id'] == page_id for source in draft.sources)
+                    and not db.scalar(select(OCRImportReceipt.receipt_id).where(
+                        OCRImportReceipt.draft_id == draft.draft_id, OCRImportReceipt.revision == draft.revision))):
                 draft.audit, draft.audit_hash = None, None
                 draft.revision += 1
         batch.revision += 1
@@ -332,7 +414,8 @@ def edit_page(db, user, page_id, data, document=None, extract=True):
             sheet = db.get(OCRSheet, link.sheet_id)
             invalidate(db, sheet)
             sheet.grouping_confirmed = False
-        if extract and data.text.strip() and providers.capabilities()['llm']['configured']:
+        if (batch.purpose != 'question_paper' and extract and data.text.strip()
+                and providers.capabilities()['llm']['configured']):
             enqueue_page_extraction(db, batch, page)
     return page.batch_id
 
@@ -350,6 +433,10 @@ def reextract_page(db, user, page_id, expected):
             raise HTTPException(409, '已发布作答的来源保持不变，请在作答复核中显式修订')
         if not page.text.strip() or not page.preview_key:
             raise HTTPException(409, '请先准备原页和识别文字')
+        if batch.purpose == 'question_paper':
+            enqueue_page_extraction(db, batch, page)
+            batch.revision += 1
+            return batch.batch_id
         if db.scalar(select(OCRJob.job_id).where(OCRJob.batch_id == batch.batch_id,
                 OCRJob.state.in_(['pending', 'running'])).limit(1)):
             raise HTTPException(409, '当前仍有处理任务，请完成后再重新提取')
@@ -394,52 +481,76 @@ def start_grading(db, user, batch_id, data):
     return jobs
 
 
+def paper_job_context(db, batch, page, payload):
+    from .ocr_paper_context import boundary_revisions, paper_source, question_context, section_fingerprint
+    pages, sections, unavailable = paper_source(db, batch)
+    if page.page_id in unavailable or page.revision != payload['revision']:
+        return None
+    expected = payload['question_versions']
+    scope = None
+    if expected:
+        matches = [section for section in sections.values() if section['owner_page_id'] == page.page_id
+                   and not section['ambiguous'] and section['end'] is not None
+                   and expected.get(section['label']) == section_fingerprint(section)]
+        if len(matches) != len(expected) or len({section['scope'] for section in matches}) != 1:
+            return None
+        scope = matches[0]['scope']
+    context = question_context(page, pages, sections=sections, scope=scope, selected=expected or None)
+    if ({str(source.page_id): source.revision for source in context['sources']} != payload['source_revisions']
+            or boundary_revisions(context['owned'], {source.page_id: source for source in pages})
+            != payload.get('boundary_revisions', {})
+            or context['labels'] != payload['owned_labels']):
+        return None
+    return pages, context
+
+
 def current(db, job, batch):
     if batch.cancelled or job.generation != batch.generation:
         return False
     if job.kind == 'grade':
         return job.payload['fingerprint'] == sheet_fingerprint(db, db.get(OCRSheet, job.sheet_id))
+    if job.kind == 'extract' and batch.purpose == 'question_paper':
+        return ('paper_context' in job.payload and
+                paper_job_context(db, batch, db.get(OCRPage, job.page_id), job.payload) is not None)
     if job.kind in ('ocr', 'extract'):
         page = db.get(OCRPage, job.page_id)
         unchanged = (page.revision == job.payload['revision']
                 and all((source := db.get(OCRPage, int(page_id))) is not None
                         and source.batch_id == batch.batch_id and source.revision == revision
                         for page_id, revision in job.payload.get('source_revisions', {}).items()))
-        if unchanged and job.kind == 'extract' and batch.purpose == 'question_paper' and 'source_revisions' in job.payload:
-            from .ocr_paper_context import question_context
-            pages = list(db.scalars(select(OCRPage).where(OCRPage.file_id == page.file_id)))
-            context = question_context(page, pages)
-            # A neighbouring edit can add/remove a question boundary and thus
-            # change membership even when none of the old source pages changed.
-            return ({str(p.page_id): p.revision for p in context['sources']} == job.payload['source_revisions']
-                    and context['labels'] == job.payload.get('owned_labels', [])
-                    and context['ambiguous_labels'] == job.payload.get('ambiguous_labels', [])
-                    and ('file_revisions' not in job.payload or
-                         {str(p.page_id): p.revision for p in pages} == job.payload['file_revisions']))
         return unchanged
     if job.kind == 'document':
-        return all(db.get(OCRPage, int(page_id)).revision == revision for page_id, revision in job.payload['revisions'].items())
+        revisions = (db.get(OCRPage, int(page_id)).revision == revision
+                     for page_id, revision in job.payload['revisions'].items())
+        return any(revisions) if batch.purpose == 'question_paper' else all(revisions)
     return True
+
+
+def _claimable(job_id, now):
+    ready = or_(and_(OCRJob.state == 'pending', or_(OCRJob.retry_at.is_(None), OCRJob.retry_at <= now)),
+                and_(OCRJob.state == 'running', OCRJob.lease_until < now))
+    query = select(OCRJob).where(ready)
+    if providers.baidu_request_delay() > 0:
+        query = query.join(OCRBatch, OCRBatch.batch_id == OCRJob.batch_id).where(
+            or_(OCRJob.kind != 'ocr', OCRBatch.purpose != 'question_paper'))
+    if job_id is not None:
+        query = query.where(OCRJob.job_id == job_id)
+    return query
 
 
 def claim(factory, job_id=None):
     with factory() as db:
         # Idle scans must not reserve the SQLite writer. Existing request code may
         # be upgrading a read transaction; five empty writer scans would race it.
-        advisory = select(OCRJob.job_id).where(or_(OCRJob.state == 'pending',
-            and_(OCRJob.state == 'running', OCRJob.lease_until < utcnow())))
-        if job_id is not None:
-            advisory = advisory.where(OCRJob.job_id == job_id)
+        advisory = _claimable(job_id, utcnow()).with_only_columns(OCRJob.job_id)
         if db.scalar(advisory.limit(1)) is None:
             return None
         with transaction(db):
             now = utcnow()
             active = db.scalar(select(func.count()).select_from(OCRJob).where(OCRJob.state == 'running', OCRJob.lease_until > now))
-            if active >= 5:
+            if active >= OCR_WORKERS:
                 return None
-            query = select(OCRJob).where(or_(OCRJob.state == 'pending', and_(OCRJob.state == 'running', OCRJob.lease_until < now)))
-            if job_id is not None:
-                query = query.where(OCRJob.job_id == job_id)
+            query = _claimable(job_id, now)
             for job in db.scalars(query.order_by(OCRJob.job_id)).all():
                 batch = db.get(OCRBatch, job.batch_id)
                 try:
@@ -448,22 +559,12 @@ def claim(factory, job_id=None):
                     if not current(db, job, batch):
                         job.state = 'cancelled'
                         continue
-                    if job.kind == 'extract' and batch.purpose == 'question_paper' and 'source_revisions' not in job.payload:
-                        # Upgrade old page-only pending/retried jobs. Waiting must
-                        # not starve later OCR jobs that make the context ready.
-                        page = db.get(OCRPage, job.page_id)
-                        replacements = enqueue_paper_extractions(db, batch, page.file_id, page.page_id)
-                        if replacements is None:
-                            continue
-                        job.state = 'cancelled'
-                        job = next((task for task in replacements if task.state == 'pending'), None)
-                        if job is None:
-                            continue
                 except HTTPException:
                     job.state, job.error_code = 'failed', 'permission_changed'
                     continue
                 job.state, job.token = 'running', secrets.token_hex(16)
                 job.lease_until = now + timedelta(seconds=900)
+                job.retry_at = None
                 job.attempts += 1
                 return job.job_id, job.token
             return None
@@ -582,16 +683,30 @@ def execute(db, job, allowed=lambda: True):
         page = db.get(OCRPage, job.page_id)
         path, text, purpose = media.private_path(page.preview_key), page.text, batch.purpose
         content_document = page.content_document
+        original_pdf = None
+        if kind == 'ocr' and purpose == 'question_paper':
+            file = db.get(OCRFile, page.file_id)
+            if file.media_type == 'application/pdf':
+                original_pdf = media.private_path(file.storage_key), page.number
         paper_input = None
         if kind == 'extract' and purpose == 'question_paper':
             from .ocr_paper_context import extraction_input
-            if job.payload.get('ambiguous_labels'):
-                raise providers.ProviderError('ambiguous_extracted_question_labels')
-            pages = list(db.scalars(select(OCRPage).where(OCRPage.file_id == page.file_id)))
-            paper_input = extraction_input(page, pages)
+            bound = paper_job_context(db, batch, page, job.payload)
+            if bound is None:
+                raise providers.ProviderError('cancelled_or_changed')
+            pages, context = bound
+            paper_input = extraction_input(page, pages, context=context)
         db.rollback()
         if kind == 'ocr':
-            return providers.BAIDU.recognize(path)
+            if not allowed():
+                raise providers.ProviderError('cancelled_or_changed')
+            with providers.defer_baidu_waits() if purpose == 'question_paper' else nullcontext():
+                result = providers.BAIDU.recognize(path)
+            if original_pdf and result.get('content_document') and result.get('size'):
+                from .ocr_fidelity import reconcile_pdf_ocr
+                lines = media.native_pdf_text(*original_pdf, result['size'])
+                result = reconcile_pdf_ocr(result, lines, path)
+            return result
         if len(json.dumps(content_document, ensure_ascii=False)) > 500000:
             raise providers.ProviderError('content_document_limit')
         extraction_text = text
@@ -608,9 +723,10 @@ def execute(db, job, allowed=lambda: True):
             'question_paper的knowledge_points优先提取原文知识点；原文缺失时，依据题干和选项推断1至5个具体化学知识点，'
             '每个不超过100字，无法可靠判断时用空数组。answer_sheet不推断题目元信息。'
             'difficulty只允许easy/medium/hard/competition，原文未提供时用medium。不得根据选项猜测答案。'
-            '恢复的公式必须逐字保留数学源码及分隔符。页首若为上一题的续篇解析，不要混入本页新题。'
+            '恢复的公式必须逐字保留数学源码及分隔符。逐字保留原文的罗马数字、上下标和容易混淆的字符。'
+            '页首若为上一题的续篇解析，不要混入本页新题。'
             'question_paper的owned_labels非空时必须完整返回这些题号且不增加题号；同题可能跨页，'
-            'source_pages是同一文件已明确归属这些题目的续文，须将续页选项表与起始题干合成一道完整题目，不能遗漏或使用空题号。'
+            'source_pages是原卷中已明确归属这些题目的续文，须将续页选项表与起始题干合成一道完整题目，不能遗漏或使用空题号。'
             '已绑定的结构化表格会由后台保留为table，content只写题干及必要引用，不重复抄写单元格或将整张表格改写成正文。'
             'table_option_references列出原文明确的表格行引用；其对应题目的options保留所给A/B/C/D引用，'
             '不要把表格行再扩写为选项，也不要在content重复这些引用。只有该字段明确关联的引用可这样处理，'
@@ -654,20 +770,16 @@ def accept_ocr(db, batch, page, result):
     page.text, page.provider, page.needs_review = result['text'], result['provider'], result['needs_review']
     page.revision += 1
     page.extracted = None
-    if batch.purpose == 'question_paper':
-        from .ocr_metadata import sync_question_metadata
-        sync_question_metadata(db, batch)
-        enqueue_paper_extractions(db, batch, page.file_id)
-    elif page.text.strip():
+    if batch.purpose == 'answer_sheet' and page.text.strip():
         enqueue(db, batch, 'extract', f'page:{page.page_id}', {'revision': page.revision}, page_id=page.page_id)
 
 
-def materialize_page_visuals(db, user, page, label):
+def materialize_page_visuals(db, user, page, label, document=None):
     """Private candidate crops are evidence, not teacher-confirmed semantics."""
     from .question_visuals import create as create_asset
     from .ocr_layout import automatic_region
     visuals = []
-    for region in (page.content_document or {}).get('regions', []):
+    for region in (document if document is not None else page.content_document or {}).get('regions', []):
         if region['question_label'] != label or not (region['confirmed'] or automatic_region(region)):
             continue
         if len(visuals) == 20:
@@ -681,8 +793,8 @@ def materialize_page_visuals(db, user, page, label):
     return visuals
 
 
-def existing_question_draft(db, batch, page, label, pages, sections):
-    """Reuse one same-file identity when an edited boundary moves its start."""
+def existing_question_draft(db, batch, page, label, pages, section):
+    """Reuse a draft within its document/section while keeping stable receipt IDs."""
     from ..ocr_models import OCRImportReceipt
     by_id = {source.page_id: source for source in pages}
     candidates = []
@@ -690,27 +802,205 @@ def existing_question_draft(db, batch, page, label, pages, sections):
             OCRQuestionDraft.batch_id == batch.batch_id, OCRQuestionDraft.label == label)):
         primary = [source for source in draft.sources
                    if source.get('origin') not in ('extracted_metadata', 'extracted_continuation')]
-        if any((origin := by_id.get(source['page_id'])) is not None and origin.file_id == page.file_id
-               for source in primary):
-            candidates.append((draft, primary))
+        same_start = any(source['page_id'] == page.page_id for source in primary)
+        scope = section['scope']
+        if (draft.paper_scope == scope or same_start and draft.paper_scope is not None
+                and draft.paper_scope.split(':', 1)[-1] == scope.split(':', 1)[-1]
+                or draft.paper_scope is None and any(
+                    (origin := by_id.get(source['page_id'])) is not None and origin.file_id == page.file_id
+                    for source in primary)):
+            candidates.append((draft, same_start))
     if len(candidates) > 1:
         raise providers.ProviderError('ambiguous_question_draft_sources')
     if not candidates:
         return None, False, False
-    draft, primary = candidates[0]
+    draft, same_start = candidates[0]
     published = db.scalar(select(OCRImportReceipt.receipt_id).where(
         OCRImportReceipt.draft_id == draft.draft_id).limit(1)) is not None
-    migrating = not any(source['page_id'] == page.page_id for source in primary)
-    if migrating:
-        section = sections.get((page.file_id, label))
-        if (not section or section['ambiguous'] or section['owner_page_id'] != page.page_id
-                or any(source['page_id'] not in by_id or by_id[source['page_id']].file_id != page.file_id
-                       for source in primary)):
-            raise providers.ProviderError('ambiguous_question_draft_sources')
-        if published:
-            raise providers.ProviderError('published_question_draft_source_conflict')
-    return draft, migrating, published
+    if published and not same_start:
+        raise providers.ProviderError('published_question_draft_source_conflict')
+    return draft, not same_start, published
 
+
+def save_paper_draft(db, batch, page, extracted, pages, context, section):
+    from .ocr_fidelity import restore_pdf_option_text
+    from .ocr_layout import strip_visual_source_text, bind_continuation_regions
+    from .ocr_paper_context import (question_sources, scoped_document, scoped_regions, continuation_contexts,
+                                    table_option_references, section_fingerprint)
+    from .ocr_metadata import source_metadata, apply_metadata
+    sections = context['sections']
+    label = section['label']
+    old, migrating, published = existing_question_draft(db, batch, page, label, pages, section)
+    if published:
+        return
+    data = extracted.get('data', {})
+    if not isinstance(data, dict):
+        raise ValueError('invalid_question_draft')
+    data = {k: v for k, v in data.items() if k in grading.QuestionData.model_fields}
+    if data.get('visual_content') and data['visual_content'] != {'blocks': []}:
+        raise providers.ProviderError('model_cannot_create_asset_references')
+    data.pop('visual_content', None)
+    source_pages = question_sources(section, metadata=False) or [page]
+    original_references, documents = [], {}
+    for source_page in source_pages:
+        document = bind_continuation_regions(source_page.content_document or {}, continuation_contexts(source_page, sections))
+        if document != (source_page.content_document or {}):
+            source_page.content_document = document
+        resolved_ids = {region['id'] for region in scoped_regions(source_page, document, [label], sections)}
+        if any(region['confirmed'] and region['question_label'] == label and region['id'] not in resolved_ids
+               for region in document.get('regions', [])):
+            raise providers.ProviderError('unmapped_confirmed_image_region')
+        document = scoped_document(source_page, context['lines'].get(source_page.page_id, []), [label], sections,
+                                   context['indices'].get(source_page.page_id), bound_document=document) or {}
+        documents[source_page.page_id] = document
+        data = strip_visual_source_text(data, document)
+        original_references.extend(reference for reference in table_option_references(source_page, document, sections)
+                                   if reference['label'] == label)
+    if len(original_references) == 1 and data.get('question_type', 'choice') == 'choice':
+        data['options'] = original_references[0]['options']
+    reference = source_metadata(section)
+    data, metadata_origins = apply_metadata(data, reference)
+    options = data.get('options')
+    if isinstance(options, str):
+        matches = [re.fullmatch(r'([A-D])[.、]\s*(.+)', line) for line in options.strip().splitlines()]
+        if len(matches) != 4 or any(m is None for m in matches) or [m[1] for m in matches] != list('ABCD'):
+            raise providers.ProviderError('invalid_extracted_options')
+        data['options'] = [m[2] for m in matches]
+    elif isinstance(options, list) and len(options) == 4:
+        labelled = [re.fullmatch(letter + r'[.、]\s*(.+)', value.strip())
+                    if isinstance(value, str) else None for letter, value in zip('ABCD', options)]
+        if all(labelled):
+            data['options'] = [m[1] for m in labelled]
+    if data.get('question_type', 'choice') == 'choice' and (
+        not isinstance(data.get('options'), list) or len(data['options']) != 4
+        or any(not isinstance(o, str) or not o.strip() for o in data['options'])):
+        raise providers.ProviderError('invalid_extracted_options')
+    if data.get('question_type', 'choice') == 'choice':
+        data['options'] = restore_pdf_option_text(data['options'], documents.values())
+    if data.get('knowledge_points') in (None, ''):
+        data['knowledge_points'] = []
+    if data.get('knowledge_points') is not None and not isinstance(data['knowledge_points'], list):
+        raise providers.ProviderError('invalid_extracted_knowledge_points')
+    if data.get('difficulty') is None or isinstance(data.get('difficulty'), str) and not data['difficulty'].strip():
+        data['difficulty'] = 'medium'
+    for optional in ('answer', 'analysis'):
+        if data.get(optional) is None:
+            data[optional] = ''
+    try:
+        data = ExtractedQuestionFields.model_validate(data).model_dump(mode='json')
+    except ValidationError as exc:
+        raise providers.ProviderError('invalid_extracted_question_fields') from exc
+    user = load_principal(db, batch.account_id)
+    visuals = [visual for source_page in source_pages for visual in
+               materialize_page_visuals(db, user, source_page, label, documents[source_page.page_id])]
+    if visuals:
+        from ..ocr_document import VisualContent
+        try:
+            data['visual_content'] = VisualContent.model_validate({'blocks': visuals}).model_dump(mode='json')
+        except ValidationError as exc:
+            raise providers.ProviderError('content_document_limit') from exc
+    origins = {**{name: 'extracted' for name in data}, **metadata_origins}
+    refs = [{'page_id': p.page_id, 'revision': p.revision, 'origin':
+             'extracted' if p.page_id == page.page_id else 'extracted_continuation', 'snippet': p.text[:2000]}
+            for p in source_pages]
+    known = {p.page_id for p in source_pages}
+    refs.extend({'page_id': p.page_id, 'revision': p.revision, 'origin': 'extracted_metadata',
+                 'snippet': p.text[:2000]} for p in reference['sources'] if p.page_id not in known)
+    if old:
+        if migrating:
+            audit(db, load_principal(db, batch.account_id), batch.batch_id, 'draft_source_migrate', old.draft_id,
+                  {'label': label, 'before_sources': old.sources, 'after_sources': refs})
+        old.data = {**data, **{k: v for k, v in old.data.items() if old.field_origins.get(k) == 'teacher'}}
+        old.field_origins = {**origins, **{k: v for k, v in old.field_origins.items() if v == 'teacher'}}
+        old.paper_scope = section['scope']
+        old.source_fingerprint = section_fingerprint(section) if section['end'] is not None else None
+        old.audit, old.audit_hash = None, None
+        old.revision += 1
+        known = {s['page_id'] for s in refs}
+        old.sources = refs if migrating else refs + [s for s in old.sources if s['page_id'] not in known
+            and s.get('origin') not in ('extracted', 'extracted_metadata', 'extracted_continuation')]
+    else:
+        db.add(OCRQuestionDraft(batch_id=batch.batch_id, label=label, data=data,
+            field_origins=origins, sources=refs, paper_scope=section['scope'],
+            source_fingerprint=section_fingerprint(section) if section['end'] is not None else None))
+
+
+def save_paper_extraction(db, job, batch, page, result):
+    from .ocr_paper_context import paper_source, question_context, scoped_document, matching_block_ids
+    from .ocr_metadata import source_sections, source_metadata, apply_metadata, section_for_page
+    payload = getattr(job, 'payload', {})
+    explicit = 'paper_context' in payload
+    questions = result['questions']
+    labels = {str(item.get('label', '')) for item in questions}
+    if len(labels) != len(questions) or any(not label.strip() for label in labels):
+        raise providers.ProviderError('ambiguous_extracted_question_labels')
+    expected = set(payload.get('owned_labels', []))
+    if expected and labels - expected or explicit and not expected and len(questions) != 1:
+        raise providers.ProviderError('incomplete_extracted_questions')
+    if explicit:
+        bound = paper_job_context(db, batch, page, payload)
+        if bound is None:
+            raise providers.ProviderError('cancelled_or_changed')
+        pages, initial = bound
+    else:
+        pages = list(db.scalars(select(OCRPage).where(OCRPage.batch_id == batch.batch_id)))
+        initial = question_context(page, pages)
+    previous = page.extracted or {}
+    if not expected and not initial['owned']:
+        page.extracted = {**result, 'questions': questions}
+        sections = source_sections(pages, batch.paper_groups)
+    else:
+        sections = initial['sections']
+    errors = {label: 'incomplete_extracted_questions' for label in payload.get('owned_labels', []) if label not in labels}
+    diagnostics = {}
+    accepted, notes = [], []
+    for item in questions:
+        label = str(item['label'])
+        candidates = [section for section in initial['owned'] if section['label'] == label]
+        section = candidates[0] if len(candidates) == 1 else section_for_page(sections, page, label, owner=True)
+        if section is None or section['ambiguous']:
+            if explicit:
+                errors[label] = 'ambiguous_extracted_question_labels'
+            continue
+        context = question_context(page, pages, sections=sections, scope=section['scope'], selected={label})
+        try:
+            with db.begin_nested():
+                validated = {**item, 'data': apply_metadata(item['data'], source_metadata(section))[0]}
+                for source in context['sources']:
+                    ids = context['indices'][source.page_id]
+                    lines = context['lines'][source.page_id]
+                    document = scoped_document(source, lines, [label], sections, ids) or {}
+                    block_ids = matching_block_ids(document, lines, page=source, indices=ids)
+                    notes.extend(validate_extracted_formulas([validated], document, dict.fromkeys(block_ids, label)))
+                save_paper_draft(db, batch, page, item, pages, context, section)
+        except (ValueError, KeyError, TypeError, OSError, HTTPException) as error:
+            if not explicit:
+                raise
+            errors[label] = (str(error) if isinstance(error, providers.ProviderError)
+                             else 'question_image_materialization_failed' if isinstance(error, (OSError, HTTPException))
+                             else 'invalid_processed_result')
+            validation = error if isinstance(error, ValidationError) else error.__cause__
+            if isinstance(validation, ValidationError):
+                diagnostics[label] = validation_fields(validation)
+        else:
+            accepted.append(item)
+    if errors:
+        result['question_errors'] = errors
+    if diagnostics:
+        result['question_validation'] = diagnostics
+    if errors and not accepted:
+        raise providers.ProviderError(next(iter(errors.values())))
+    page.extracted = {**{key: value for key, value in result.items()
+                         if key not in ('question_errors', 'question_validation')}, 'questions': [
+        item for item in previous.get('questions', []) if str(item.get('label')) not in labels | expected
+    ] + accepted}
+    if notes:
+        page.extracted = {**page.extracted, 'notes': list(dict.fromkeys(notes))}
+
+
+def validation_fields(validation):
+    return [{'field': '.'.join(map(str, error['loc'])), 'type': error['type']}
+            for error in validation.errors()[:10]]
 
 def save_result(db, job, batch, result):
     if job.kind == 'prepare':
@@ -718,139 +1008,26 @@ def save_result(db, job, batch, result):
             page = db.get(OCRPage, entry['page_id'])
             page.preview_key, page.geometry = entry['key'], entry['geometry']
     elif job.kind == 'document':
-        for page in db.scalars(select(OCRPage).where(OCRPage.file_id == job.file_id)):
+        file = db.get(OCRFile, job.file_id)
+        for page in db.scalars(select(OCRPage).where(OCRPage.file_id == job.file_id).order_by(OCRPage.number)):
+            if job.payload['revisions'].get(str(page.page_id)) != page.revision:
+                continue
             found = result['pages'].get(page.number, result['pages'].get(str(page.number)))
             if found:
                 accept_ocr(db, batch, page, found)
             else:
-                page.fallback_reason = result.get('fallback_reason') or ('mineru_page_empty' if db.get(OCRFile, job.file_id).media_type == 'application/pdf' else None)
+                page.fallback_reason = result.get('fallback_reason') or ('mineru_page_empty' if file.media_type == 'application/pdf' else None)
                 enqueue(db, batch, 'ocr', f'page:{page.page_id}', {'revision': page.revision}, page_id=page.page_id)
     elif job.kind == 'ocr':
         accept_ocr(db, batch, db.get(OCRPage, job.page_id), result)
     elif job.kind == 'extract':
         page = db.get(OCRPage, job.page_id)
-        page.extracted = result
-        if result.get('multiple_students') and page.geometry.get('student_scope_override') != 'single':
-            page.geometry = {**page.geometry, 'multiple_students': True}
         if batch.purpose == 'question_paper':
-            from .ocr_layout import strip_visual_source_text, bind_continuation_regions
-            from .ocr_paper_context import (question_sources, question_context, scoped_document,
-                                            matching_block_ids, continuation_contexts, table_option_references)
-            from .ocr_metadata import (source_sections, source_metadata, apply_metadata,
-                                       sync_question_metadata, question_belongs_to_page)
-            pages = list(db.scalars(select(OCRPage).where(OCRPage.batch_id == batch.batch_id)))
-            sections = source_sections(pages)
-            context = question_context(page, pages)
-            labels = {str(q.get('label', '')) for q in result['questions']}
-            if len(labels) != len(result['questions']) or any(not label.strip() for label in labels):
-                raise providers.ProviderError('ambiguous_extracted_question_labels')
-            expected = set(getattr(job, 'payload', {}).get('owned_labels', []))
-            if expected and labels != expected:
-                raise providers.ProviderError('incomplete_extracted_questions')
-            validation_questions = []
-            for question in result['questions']:
-                data = question.get('data')
-                source = source_metadata(sections.get((page.file_id, str(question.get('label', '')))))
-                validation_questions.append({**question, 'data': apply_metadata(data, source)[0]} if isinstance(data, dict) else question)
-            notes = []
-            for source_page in context['sources'] or [page]:
-                document = scoped_document(source_page, context['lines'].get(source_page.page_id, source_page.text.splitlines()),
-                                           context['labels'], sections, context['indices'].get(source_page.page_id))
-                block_labels = {}
-                for section in context['owned']:
-                    entries = [(line, index) for line, source, index in section['entries'] if source.page_id == source_page.page_id]
-                    block_labels.update({block_id: section['label'] for block_id in matching_block_ids(
-                        source_page.content_document or {}, [line for line, _ in entries], page=source_page,
-                        indices={index for _, index in entries})})
-                notes.extend(validate_extracted_formulas(validation_questions, document, block_labels))
-            if notes:
-                page.extracted = {**result, 'notes': notes}
-            confirmed_regions = [r for r in (page.content_document or {}).get('regions', []) if r['confirmed']]
-            if any(r['question_label'] not in labels for r in confirmed_regions):
-                raise providers.ProviderError('unmapped_confirmed_image_region')
-            for extracted in result['questions']:
-                label = str(extracted.get('label', ''))[:50]
-                section = sections.get((page.file_id, label))
-                if not question_belongs_to_page(page, label, sections):
-                    continue  # A following page's answer/analysis is not a new question.
-                old, migrating, published = existing_question_draft(db, batch, page, label, pages, sections)
-                if published:
-                    continue
-                data = extracted.get('data', {})
-                if not isinstance(data, dict):
-                    raise ValueError('invalid_question_draft')
-                data = {k: v for k, v in data.items() if k in grading.QuestionData.model_fields}
-                if data.get('visual_content') and data['visual_content'] != {'blocks': []}:
-                    raise providers.ProviderError('model_cannot_create_asset_references')
-                data.pop('visual_content', None)
-                source_pages = question_sources(section, metadata=False) or [page]
-                original_references = []
-                for source_page in source_pages:
-                    document = bind_continuation_regions(source_page.content_document or {}, continuation_contexts(source_page, sections))
-                    if document != (source_page.content_document or {}):
-                        source_page.content_document = document
-                    data = strip_visual_source_text(data, document)
-                    original_references.extend(reference for reference in table_option_references(source_page, document, sections)
-                                               if reference['label'] == label)
-                if len(original_references) == 1 and data.get('question_type', 'choice') == 'choice':
-                    data['options'] = original_references[0]['options']
-                data, metadata_origins = apply_metadata(data, source_metadata(section))
-                options = data.get('options')
-                if isinstance(options, str):
-                    matches = [re.fullmatch(r'([A-D])[.、]\s*(.+)', line) for line in options.strip().splitlines()]
-                    if len(matches) != 4 or any(m is None for m in matches) or [m[1] for m in matches] != list('ABCD'):
-                        raise providers.ProviderError('invalid_extracted_options')
-                    data['options'] = [m[2] for m in matches]
-                elif isinstance(options, list) and len(options) == 4:
-                    labelled = [re.fullmatch(letter + r'[.、]\s*(.+)', value.strip())
-                                if isinstance(value, str) else None for letter, value in zip('ABCD', options)]
-                    if all(labelled):
-                        data['options'] = [m[1] for m in labelled]
-                if data.get('question_type', 'choice') == 'choice' and (
-                    not isinstance(data.get('options'), list) or len(data['options']) != 4
-                    or any(not isinstance(o, str) or not o.strip() for o in data['options'])):
-                    raise providers.ProviderError('invalid_extracted_options')
-                if data.get('knowledge_points') in (None, ''):
-                    data['knowledge_points'] = []
-                if data.get('knowledge_points') is not None and not isinstance(data['knowledge_points'], list):
-                    raise providers.ProviderError('invalid_extracted_knowledge_points')
-                if data.get('difficulty') is None or isinstance(data.get('difficulty'), str) and not data['difficulty'].strip():
-                    data['difficulty'] = 'medium'
-                for optional in ('answer', 'analysis'):
-                    if data.get(optional) is None:
-                        data[optional] = ''
-                try:
-                    data = ExtractedQuestionFields.model_validate(data).model_dump(mode='json')
-                except ValidationError as exc:
-                    raise providers.ProviderError('invalid_extracted_question_fields') from exc
-                visuals = [visual for source_page in source_pages for visual in
-                           materialize_page_visuals(db, load_principal(db, batch.account_id), source_page, label)]
-                if visuals:
-                    from ..ocr_document import VisualContent
-                    try:
-                        data['visual_content'] = VisualContent.model_validate({'blocks': visuals}).model_dump(mode='json')
-                    except ValidationError as exc:
-                        raise providers.ProviderError('content_document_limit') from exc
-                origins = {**{name: 'extracted' for name in data}, **metadata_origins}
-                refs = [{'page_id': p.page_id, 'revision': p.revision, 'origin':
-                         'extracted' if p.page_id == page.page_id else 'extracted_continuation', 'snippet': p.text[:2000]}
-                        for p in source_pages]
-                if old:
-                    if migrating:
-                        audit(db, load_principal(db, batch.account_id), batch.batch_id, 'draft_source_migrate', old.draft_id,
-                              {'label': label, 'before_sources': old.sources, 'after_sources': refs})
-                    old.data = {**data, **{k: v for k, v in old.data.items() if old.field_origins.get(k) == 'teacher'}}
-                    old.field_origins = {**origins, **{k: v for k, v in old.field_origins.items() if v == 'teacher'}}
-                    old.audit, old.audit_hash = None, None
-                    old.revision += 1
-                    known = {s['page_id'] for s in refs}
-                    old.sources = refs if migrating else refs + [s for s in old.sources if s['page_id'] not in known
-                        and s.get('origin') not in ('extracted', 'extracted_metadata', 'extracted_continuation')]
-                else:
-                    db.add(OCRQuestionDraft(batch_id=batch.batch_id, label=label, data=data,
-                        field_origins=origins, sources=refs))
-            db.flush()
-            sync_question_metadata(db, batch)
+            save_paper_extraction(db, job, batch, page, result)
+        else:
+            page.extracted = result
+            if result.get('multiple_students') and page.geometry.get('student_scope_override') != 'single':
+                page.geometry = {**page.geometry, 'multiple_students': True}
         batch.session_state = 'READY'
     elif job.kind == 'grade':
         sheet = db.get(OCRSheet, job.sheet_id)
@@ -862,12 +1039,31 @@ def save_result(db, job, batch, result):
     batch.revision += 1
 
 
+def _reschedule_baidu(job, deferred, now):
+    if not deferred.sent:
+        # A lost race for a request slot did not send anything to the provider.
+        job.attempts -= 1
+    delay = deferred.delay
+    if deferred.limited:
+        if job.rate_retries >= _PAPER_RATE_RETRIES:
+            return False
+        delay = max(delay, 2 ** job.rate_retries)
+    if delay > _PAPER_MAX_RETRY_DELAY:
+        return False
+    if deferred.limited:
+        job.rate_retries += 1
+    job.state = 'pending'
+    job.error_code = 'baidu_rate_limited' if deferred.limited else None
+    job.retry_at = now + timedelta(seconds=delay)
+    return True
+
+
 def process_job(factory, job_id=None):
     claimed = claim(factory, job_id)
     if not claimed:
         return False
     identity, token = claimed
-    result, error = None, None
+    result, error, deferred = None, None, None
     stopped = threading.Event()
     def live():
         with factory() as check:
@@ -896,6 +1092,8 @@ def process_job(factory, job_id=None):
     try:
         with factory() as db:
             result = execute(db, db.get(OCRJob, identity), allowed=live)
+    except providers.BaiduRequestWait as exc:
+        deferred, error = exc, str(exc)
     except Exception as exc:
         error = str(exc)[:200] if isinstance(exc, (providers.ProviderError, media.MediaError)) else 'processing_failed_or_invalid_output'
     finally:
@@ -918,7 +1116,9 @@ def process_job(factory, job_id=None):
                     for page in result['pages']:
                         media.private_path(page['key']).unlink(missing_ok=True)
                 return True
-            if error:
+            if deferred and _reschedule_baidu(job, deferred, utcnow()):
+                batch.revision += 1
+            elif error:
                 job.state, job.error_code = 'failed', error
                 batch.revision += 1
             else:
@@ -940,8 +1140,7 @@ def process_job(factory, job_id=None):
                     job.result = {'completed': False, 'output': result}
                     validation = exc if isinstance(exc, ValidationError) else exc.__cause__
                     if isinstance(validation, ValidationError):
-                        job.result['validation'] = [{'field': '.'.join(map(str, e['loc'])), 'type': e['type']}
-                                                    for e in validation.errors()[:10]]
+                        job.result['validation'] = validation_fields(validation)
                     batch.revision += 1
             job.token, job.lease_until = None, None
     return True
@@ -951,22 +1150,31 @@ class OCRWorker:
     def __init__(self, factory):
         self.factory, self.done = factory, threading.Event()
         self.thread = None
-        self.pool = ThreadPoolExecutor(max_workers=5, thread_name_prefix='ocr')
+        self.pool = ThreadPoolExecutor(max_workers=OCR_WORKERS, thread_name_prefix='ocr')
 
     def start(self):
         self.thread = threading.Thread(target=self.run, daemon=True, name='ocr-scheduler')
         self.thread.start()
 
     def run(self):
+        futures = set()
+        next_scan = 0
         while not self.done.is_set():
-            futures = [self.pool.submit(process_job, self.factory) for _ in range(5)]
-            for future in futures:
+            if len(futures) < OCR_WORKERS and time.monotonic() >= next_scan:
+                futures.update(self.pool.submit(process_job, self.factory)
+                               for _ in range(OCR_WORKERS - len(futures)))
+                next_scan = time.monotonic() + _IDLE_POLL_SECONDS
+            if not futures:
+                self.done.wait(max(0, next_scan - time.monotonic()))
+                continue
+            completed, futures = wait(futures, timeout=_IDLE_POLL_SECONDS, return_when=FIRST_COMPLETED)
+            for future in completed:
                 try:
-                    future.result()
+                    if future.result():
+                        next_scan = 0
                 except Exception:
                     # Durable lease recovers unexpected failures. Do not log private inputs.
                     pass
-            self.done.wait(5)
 
     def stop(self):
         self.done.set()

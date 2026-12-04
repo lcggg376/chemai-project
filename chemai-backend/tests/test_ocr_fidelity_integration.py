@@ -43,7 +43,18 @@ def test_bad_model_output_is_visible_failure_without_partial_drafts(client, engi
     drain(engine)
     result = get_batch(client, headers, identity)
     assert result['drafts'] == []
-    assert any(j['state'] == 'failed' and j['error'] == expected for j in result['jobs']), result['jobs']
+    assert client.post(f'/api/ocr/batches/{identity}/extract', headers=headers,
+        json={'revision': result['revision'], 'request_key': 'extract-bad-model'}).status_code == 200
+    drain(engine)
+    result = get_batch(client, headers, identity)
+    if problem == 'duplicate_label':
+        assert not result['drafts']
+        assert any(j['state'] == 'failed' and j['error'] == expected for j in result['jobs']), result['jobs']
+    else:
+        failed_label = '3' if problem == 'formula' else '1'
+        assert [draft['label'] for draft in result['drafts']] == [label for label in '1234' if label != failed_label]
+        assert any(item['label'] == failed_label and item['reason'] == expected
+                   for item in result['progress']['pending_questions']), result['progress']
 
 
 def test_four_question_import_sharing_and_frozen_readers(client, engine, seeded, settings, monkeypatch):
@@ -74,6 +85,12 @@ def test_four_question_import_sharing_and_frozen_readers(client, engine, seeded,
     started = client.post(f'/api/ocr/batches/{identity}/recognize', headers=headers,
         json={'revision': batch['revision'], 'request_key': 'recognize'})
     assert started.status_code == 200; drain(engine)
+    batch = get_batch(client, headers, identity)
+    assert not calls and not batch['drafts']
+    started_extract = client.post(f'/api/ocr/batches/{identity}/extract', headers=headers,
+                json={'revision': batch['revision'], 'request_key': 'extract-fidelity-four'})
+    assert started_extract.status_code == 200, started_extract.text
+    drain(engine)
     batch = get_batch(client, headers, identity)
     assert len(batch['drafts']) == 4
     draft_ids = [d['draft_id'] for d in batch['drafts']]

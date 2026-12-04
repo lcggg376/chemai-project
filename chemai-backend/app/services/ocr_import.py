@@ -9,6 +9,8 @@ from ..question_contracts import QuestionData
 from .question_authoring import run_audit
 from .ocr_common import transaction, digest, batch_guard, version, audit
 from .ocr_grading import checked_question
+from .ocr_metadata import logical_papers
+from .ocr_paper_context import draft_section, paper_source, section_fingerprint
 
 
 def guard(db, user, draft_id):
@@ -25,7 +27,28 @@ def fingerprint(db, draft):
         if not page or page.batch_id != draft.batch_id:
             raise HTTPException(404, '来源页面不存在')
         sources.append([page.page_id, page.revision])
-    return digest([draft.data, draft.sources, sources])
+    inputs = [draft.data, draft.sources, sources]
+    if draft.source_fingerprint:
+        inputs.append(draft.source_fingerprint)
+    return digest(inputs)
+
+
+def check_draft_sources(draft, sections):
+    section = draft_section(draft, sections)
+    if draft.source_fingerprint and (section is None or section['ambiguous'] or section['end'] is None
+            or section_fingerprint(section) != draft.source_fingerprint):
+        raise HTTPException(409, '题目来源或边界已变，请重新提取并核对')
+    return section
+
+
+def draft_scope(draft, sections, page_scopes):
+    section = draft_section(draft, sections)
+    if section:
+        return section['scope']
+    if draft.paper_scope:
+        return draft.paper_scope
+    scopes = {page_scopes.get(source['page_id']) for source in draft.sources}
+    return next(iter(scopes)) if len(scopes) == 1 else None
 
 
 def edit(db, user, batch_id, data, draft_id=None):
@@ -77,6 +100,8 @@ def edit(db, user, batch_id, data, draft_id=None):
             if name not in draft.data or value != draft.data[name]:
                 origins[name] = 'teacher'
         draft.field_origins = {name: origins.get(name, 'teacher') for name in data.data}
+        if draft.label != data.label or set(previous_sources) != set(source_ids):
+            draft.source_fingerprint, draft.paper_scope = None, None
         draft.data, draft.label = data.data, data.label
         draft.sources = [{**(previous_sources.get(page.page_id) or {'page_id': page.page_id, 'origin': 'teacher'}),
                           'revision': page.revision, 'snippet': page.text[:2000]} for page in pages]
@@ -91,6 +116,8 @@ def audit_draft(db, user, draft_id, data):
     with transaction(db):
         draft, batch = guard(db, user, draft_id)
         version(draft, data.revision)
+        if draft.source_fingerprint:
+            check_draft_sources(draft, paper_source(db, batch, text_only=True)[1])
         normalized = QuestionData.model_validate(draft.data)
         report = run_audit(normalized.content, normalized.analysis)
         draft.audit, draft.audit_hash = report, fingerprint(db, draft)
@@ -109,9 +136,17 @@ def import_one(db, user, batch_id, selected):
                 raise HTTPException(409, '该版本已入其他题库，请通过题库管理加入')
             return {'draft_id': draft.draft_id, 'status': 'saved', 'question_id': previous.question_id}
         version(draft, selected.revision)
-        if not draft.label.strip() or db.scalar(select(OCRQuestionDraft.draft_id).where(
+        pages, sections, _ = paper_source(db, batch, text_only=True)
+        section = check_draft_sources(draft, sections)
+        page_scopes = {page.page_id: f'{paper[0].file_id}:0'
+                       for paper in logical_papers(pages, batch.paper_groups) for page in paper}
+        scope = draft_scope(draft, sections, page_scopes)
+        other_drafts = list(db.scalars(select(OCRQuestionDraft).where(
             OCRQuestionDraft.batch_id == batch_id, OCRQuestionDraft.label == draft.label,
-            OCRQuestionDraft.draft_id != draft.draft_id)):
+            OCRQuestionDraft.draft_id != draft.draft_id)))
+        if (not draft.label.strip() or section and section['ambiguous'] or any(
+                scope is None or draft_scope(other, sections, page_scopes) in (None, scope)
+                for other in other_drafts)):
             raise HTTPException(409, '请先明确题号，重复片段须合并或改为不同题号')
         if db.scalar(owned_banks(user).where(ExamBank.bank_id == selected.bank_id)) is None:
             raise HTTPException(404, '本人可写题库不存在')

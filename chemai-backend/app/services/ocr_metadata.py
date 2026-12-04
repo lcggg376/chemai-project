@@ -1,5 +1,6 @@
 """Source-bound paper metadata; only knowledge tags may be inferred."""
 import re
+from collections import Counter
 
 from sqlalchemy import select
 
@@ -11,6 +12,15 @@ HEADER = re.compile(r'^\s*(?:【\s*(参考答案|标准答案|答案|解析|详�
 INLINE_HEADER = re.compile(r'(?=【\s*(?:参考答案|标准答案|答案|解析|详解|分析|知识点|考点)\s*】)')
 EXPLICIT_STEP = re.compile(r'^(?:(?:推理步骤|计算步骤|解题步骤)(?=[一二三四五六七八九十\d:：]|$)|'
                            r'步骤[一二三四五六七八九十\d]|第[一二三四五六七八九十\d]+步)')
+SECTION = re.compile(r'^\s*(?:[一二三四五六七八九十]+[、.．]\s*)?(?P<kind>'
+                     r'单项选择题|不定项选择题|多项选择题|非选择题|选择题|填空题|计算题|实验题|解答题|'
+                     r'综合题|简答题|判断题)(?=\s|[（(：:（，,。]|$)')
+NOTICE = re.compile(r'^\s*(?:注意事项|答题须知|考生须知|考试说明|答题说明)(?:\s*[:：]|\s|$)')
+NOTICE_ITEM = re.compile(r'^(?:答题前|作答选择题|非选择题必须|考生(?:务必|必须)|考试结束|请(?:在答题卡|使用|填写))')
+QUESTION_CUE = re.compile(r'[？?]|^(?:下列|以下|已知|如图|关于)')
+OPTION_START = re.compile(r'^\s*[A-D][.．、)]')
+FOOTER = re.compile(r'^\s*(?:试卷|答案)?\s*第\s*\d+\s*页.*共\s*\d+\s*页\s*$')
+TOTAL = re.compile(r'(?:本试卷|全卷|本卷)[^。\n]{0,35}?(?:共|含有)\s*(\d{1,3})\s*(?:道题|小题|题)')
 
 
 def tags(value):
@@ -21,53 +31,133 @@ def tags(value):
         if isinstance(v, str) and 0 < len(v.strip()) <= 100))[:20]
 
 
-def source_sections(pages):
-    """Associate only explicit question numbers and contiguous same-file pages."""
-    sections, current, previous, in_analysis = {}, None, None, False
-    for page in sorted(pages, key=lambda p: (p.file_id, p.number)):
-        if previous is None or previous.file_id != page.file_id or previous.number + 1 != page.number or not page.text.strip():
-            current = None
-            in_analysis = False
-        previous = page
-        lines = [line for line in page.text.splitlines() if line.strip()]
-        extracted = (getattr(page, 'extracted', None) or {}).get('questions', [])
-        if (page.number == 0 and len(extracted) == 1 and lines and not HEADER.match(lines[0])
-                and not any(QUESTION.match(line) for line in lines)):
-            label = str(extracted[0].get('label', ''))
-            current = {'label': label, 'owner_page_id': page.page_id, 'lines': [], 'entries': [], 'ambiguous': False}
-            sections[(page.file_id, label)] = current
-        for line_number, line in enumerate(page.text.splitlines()):
-            marker = QUESTION.match(line)
-            if marker and current is not None and in_analysis and EXPLICIT_STEP.match(line[marker.end():]):
-                # Only explicitly named steps are unambiguous. Bare numbered
-                # statements still form a boundary, including a new paper's 1).
-                marker = None
-            if marker:
-                label, tail = marker[1], line[marker.end():]
-                key = (page.file_id, label)
-                # Explicit numbered reference sections may appear later in the
-                # same file. A second actual question with that label is ambiguous.
-                if HEADER.match(tail):
-                    current = sections.get(key)
-                    line = tail
-                elif key in sections:
-                    sections[key]['ambiguous'] = True
-                    current = None
-                else:
-                    current = {'label': label, 'owner_page_id': page.page_id, 'lines': [], 'entries': [], 'ambiguous': False}
-                    sections[key] = current
-                in_analysis = False
-            header = HEADER.match(line)
-            if header:
-                in_analysis = (header[1] or header[2]).lower() in ('解析', '详解', '分析', 'analysis')
-            if current is not None:
-                current['lines'].append((line, page))
-                current['entries'].append((line, page, line_number))
+def logical_papers(pages, groups=()):
+    files = {}
+    for page in sorted(pages, key=lambda item: (item.file_id, item.number)):
+        files.setdefault(page.file_id, []).append(page)
+    membership = {file_id: tuple(group) for group in groups or () for file_id in group}
+    papers = []
+    seen = set()
+    for file_id in files:
+        if file_id in seen:
+            continue
+        order = membership.get(file_id, (file_id,))
+        seen.update(order)
+        papers.append([page for member in order for page in files.get(member, ())])
+    return papers
+
+
+def paper_pages(pages, groups=()):
+    return [page for paper in logical_papers(pages, groups) for page in paper]
+
+
+def new_section(scope, label, page, index):
+    return {'scope': scope, 'label': label, 'owner_page_id': page.page_id, 'start': index,
+            'lines': [], 'entries': [], 'ambiguous': False, 'end': None,
+            'missing_page_id': None, 'conflict_pages': []}
+
+
+def finishes_at(section, page, index):
+    if section is not None and section['end'] is None and section['missing_page_id'] is None:
+        boundary = page.text.splitlines()[index].strip() if index is not None else None
+        section['end'] = (page.page_id, index, boundary)
+
+
+def source_sections(pages, groups=(), unavailable=()):
+    """Index formal questions with actual page positions and explicit gaps."""
+    sections = {}
+    for paper in logical_papers(pages, groups):
+        anchor = paper[0].file_id
+        scope, kind = f'{anchor}:0', ''
+        current = previous = None
+        in_analysis = notices = False
+        for page in paper:
+            if previous and previous.file_id == page.file_id and previous.number + 1 != page.number:
+                current, in_analysis = None, False
+            previous = page
+            if page.page_id in unavailable or not page.text.strip():
+                if current is not None and current['end'] is None:
+                    current['missing_page_id'] = page.page_id
+                current, in_analysis = None, False
+                continue
+            lines = page.text.splitlines()
+            headings = Counter()
+            visible = [line for line in lines if line.strip()]
+            extracted = (getattr(page, 'extracted', None) or {}).get('questions', [])
+            if (len(paper) == 1 and len(extracted) == 1 and visible and not HEADER.match(visible[0])
+                    and not any(QUESTION.match(line) or NOTICE.match(line) or SECTION.match(line) for line in visible)):
+                label = str(extracted[0].get('label', ''))
+                current = new_section(scope, label, page, 0)
+                sections[(scope, label)] = current
+            for index, line in enumerate(lines):
+                if not line.strip() or FOOTER.match(line):
+                    continue
+                heading = SECTION.match(line)
+                if heading:
+                    finishes_at(current, page, index)
+                    kind = heading['kind']
+                    headings[kind] += 1
+                    scope = f'{anchor}:{page.page_id}:{kind}:{headings[kind]}'
+                    current, in_analysis, notices = None, False, False
+                    continue
+                if NOTICE.match(line) and current is None:
+                    notices = True
+                    continue
+                marker = QUESTION.match(line)
+                if marker:
+                    label, tail = marker[1], line[marker.end():]
+                    if current is None:
+                        if NOTICE_ITEM.match(tail):
+                            continue
+                        if notices:
+                            follows_option = next((line for line in lines[index + 1:] if line.strip()), '')
+                            if not (QUESTION_CUE.search(tail) or OPTION_START.match(follows_option)):
+                                continue
+                            notices = False
+                    # Parenthesized small numbers and embedded numbered steps
+                    # belong to an established main question.
+                    next_after_analysis = (in_analysis and current is not None and current['label'].isdigit()
+                                           and int(label) == int(current['label']) + 1)
+                    subpart = current is not None and (
+                        line.lstrip().startswith(('(', '（')) and not next_after_analysis
+                        or in_analysis and EXPLICIT_STEP.match(tail)
+                        or kind in ('非选择题', '实验题', '计算题', '综合题', '解答题')
+                        and int(label) < min(10, int(current['label']) if current['label'].isdigit() else 0)
+                    )
+                    if not subpart:
+                        key = (scope, label)
+                        finishes_at(current, page, index)
+                        if HEADER.match(tail):
+                            current = sections.get(key)
+                            line = tail
+                        elif key in sections:
+                            sections[key]['ambiguous'] = True
+                            sections[key]['conflict_pages'].append(page.page_id)
+                            current = None
+                        else:
+                            current = new_section(scope, label, page, index)
+                            sections[key] = current
+                        in_analysis = False
+                header = HEADER.match(line)
+                if header:
+                    in_analysis = (header[1] or header[2]).lower() in ('解析', '详解', '分析', 'analysis')
+                if current is not None:
+                    current['lines'].append((line, page))
+                    current['entries'].append((line, page, index))
+        if previous is not None:
+            finishes_at(current, previous, None)
     return sections
 
 
+def section_for_page(sections, page, label, *, owner=False):
+    matches = [section for section in sections.values() if section['label'] == label and (
+        section['owner_page_id'] == page.page_id or
+        not owner and any(source.page_id == page.page_id for _, source in section['lines']))]
+    return matches[0] if len(matches) == 1 else None
+
+
 def question_belongs_to_page(page, label, sections):
-    section = sections.get((page.file_id, label))
+    section = section_for_page(sections, page, label, owner=True)
     if section is not None:
         return not section['ambiguous'] and section['owner_page_id'] == page.page_id
     lines = [line for line in page.text.splitlines() if line.strip()]
@@ -124,8 +214,11 @@ def apply_metadata(data, source):
     explicit = source['knowledge_points']
     updated = {**data, 'answer': source['answer'], 'analysis': source['analysis'],
                'knowledge_points': explicit or inferred}
-    if data.get('question_type', 'choice') == 'choice':
-        selected = re.fullmatch(r'(?:选(?:择)?|答案(?:为|是)?|正确选项(?:为|是)?|选项)?\s*([A-Da-d])\s*(?:项|选项|[.。])?', source['answer'])
+    if data.get('question_type', 'choice') == 'choice' and source['answer']:
+        first, *trailing = source['answer'].splitlines()
+        visual_callouts = all(re.fullmatch(r'\s*[①-⑳Ⅰ-Ⅻ]\s*', line) for line in trailing)
+        selected = (re.fullmatch(r'(?:选(?:择)?|答案(?:为|是)?|正确选项(?:为|是)?|选项)?\s*([A-Da-d])\s*(?:项|选项|[.。])?', first)
+                    if visual_callouts else None)
         if selected:
             updated['answer'] = selected[1].upper()
     origins = {'answer': 'extracted', 'analysis': 'extracted',
@@ -142,7 +235,7 @@ def sync_question_metadata(db, batch, inferred_by_draft=None):
     if batch.purpose != 'question_paper':
         return []
     pages = list(db.scalars(select(OCRPage).where(OCRPage.batch_id == batch.batch_id)))
-    sections = source_sections(pages)
+    sections = source_sections(pages, batch.paper_groups)
     published = set(db.scalars(select(OCRImportReceipt.draft_id).join(OCRQuestionDraft)
                               .where(OCRQuestionDraft.batch_id == batch.batch_id)))
     changed = []

@@ -48,14 +48,14 @@ def test_real_loss_inside_its_numbered_question_is_still_rejected():
 
 
 def test_rejected_fields_keep_private_diagnostics_and_roll_back_all_drafts(client, engine, seeded, monkeypatch):
-    assert_rejected_fields_are_private_and_atomic(client, engine, seeded, monkeypatch, legacy_job=False)
+    assert_rejected_fields_are_private(client, engine, seeded, monkeypatch, legacy_job=False)
 
 
 def test_legacy_extraction_replacement_keeps_private_diagnostics_and_atomic_rollback(client, engine, seeded, monkeypatch):
-    assert_rejected_fields_are_private_and_atomic(client, engine, seeded, monkeypatch, legacy_job=True)
+    assert_rejected_fields_are_private(client, engine, seeded, monkeypatch, legacy_job=True)
 
 
-def assert_rejected_fields_are_private_and_atomic(client, engine, seeded, monkeypatch, *, legacy_job):
+def assert_rejected_fields_are_private(client, engine, seeded, monkeypatch, *, legacy_job):
     headers = login(client)
     identity = upload(client, headers, seeded, purpose='question_paper').json()['batch_id']
     drain(engine)
@@ -76,23 +76,38 @@ def assert_rejected_fields_are_private_and_atomic(client, engine, seeded, monkey
             job, = pipeline.enqueue_page_extraction(db, batch, page)
         job_id = job.job_id
         db.commit()
-    monkeypatch.setattr(pipeline, 'execute', lambda *args, **kwargs: result)
-    assert pipeline.process_job(make_session_factory(engine), job_id)
+    calls = []
+
+    def execute(*args, **kwargs):
+        calls.append(True)
+        return result
+
+    monkeypatch.setattr(pipeline, 'execute', execute)
+    factory = make_session_factory(engine)
+    if legacy_job:
+        assert not pipeline.process_job(factory, job_id)
+        assert calls == []
+        with Session(engine) as db:
+            old = db.get(OCRJob, job_id)
+            assert old.state == 'cancelled' and old.result is None
+            assert db.query(OCRJob).filter_by(batch_id=identity, kind='extract').count() == 1
+            new_job, = pipeline.enqueue_page_extraction(db, db.get(OCRBatch, identity), db.get(OCRPage, page_id))
+            job_id = new_job.job_id
+            db.commit()
+    assert pipeline.process_job(factory, job_id)
+    assert calls == [True]
     with Session(engine) as db:
         job = db.get(OCRJob, job_id)
-        if legacy_job:
-            # The old page-only receipt is superseded, not the task that ran.
-            assert job.state == 'cancelled' and job.result is None
-            job, = db.query(OCRJob).filter(OCRJob.batch_id == identity, OCRJob.kind == 'extract',
-                                           OCRJob.job_id != job_id).all()
-            assert job.payload['source_revisions'] == {str(page_id): db.get(OCRPage, page_id).revision}
-            assert job.payload['owned_labels'] == ['1', '2']
-        assert job.state == 'failed' and job.error_code == 'invalid_extracted_question_fields'
-        assert job.result == {'completed': False, 'output': result,
-            'validation': [{'field': 'difficulty', 'type': 'literal_error'}]}
-        assert db.query(OCRQuestionDraft).filter_by(batch_id=identity).count() == 0
-        assert db.get(OCRPage, page_id).extracted is None
+        assert job.state == 'succeeded' and job.error_code is None
+        assert job.result['output']['question_errors'] == {'2': 'invalid_extracted_question_fields'}
+        assert job.result['output']['question_validation'] == {'2': [{'field': 'difficulty', 'type': 'literal_error'}]}
+        draft, = db.query(OCRQuestionDraft).filter_by(batch_id=identity).all()
+        assert draft.label == '1'
+        assert [q['label'] for q in db.get(OCRPage, page_id).extracted['questions']] == ['1']
         executed_job_id = job.job_id
     # The API exposes a useful error code, never the private diagnostic payload.
-    public_job = next(j for j in get_batch(client, headers, identity)['jobs'] if j['job_id'] == executed_job_id)
+    public = get_batch(client, headers, identity)
+    public_job = next(j for j in public['jobs'] if j['job_id'] == executed_job_id)
     assert 'result' not in public_job and 'validation' not in public_job
+    assert 'question_validation' not in public['pages'][0]['extracted']
+    assert public['progress']['pending_questions'][0]['reason'] == 'invalid_extracted_question_fields'

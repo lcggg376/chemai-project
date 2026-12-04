@@ -1,19 +1,26 @@
 """Authenticated teacher OCR API. File paths and credentials never leave the server."""
+from collections import Counter
+import re
 from typing import Annotated, Literal
 from fastapi import APIRouter, Form, File, UploadFile, HTTPException, Query
 from fastapi.responses import FileResponse
 from sqlalchemy import select, func
+from sqlalchemy.orm import load_only
 
 from .api import DB, BankUser, PositiveID, Offset, Limit
 from .auth import managed_exams
 from .models import ExamPaper, ExamRecord, Student, DiagnosisJob
 from .ocr_models import (OCRBatch, OCRFile, OCRPage, OCRSheet, OCRSheetPage, OCRJob,
     OCRPaperConfiguration, OCRQuestionDraft, OCRImportReceipt, OCREvidence)
-from .ocr_schemas import (Command, Version, PageEdit, PaperBody, GroupBody, AnswerEdit,
+from .ocr_schemas import (Command, Version, PaperGroups, PageEdit, PaperBody, GroupBody, AnswerEdit,
                           GradeBody, PublishBody, DraftEdit, ImportBody, SheetEdit, ChatBody)
 from .services import ocr_pipeline as pipeline, ocr_grading as grading, ocr_import as importing
 from .services.ocr_common import batch_guard, sheet_guard, answers, version, transaction, audit
 from .services import ocr_media as media, ocr_providers as providers, diagnosis
+from .services.ocr_metadata import TOTAL, logical_papers
+from .services.ocr_paper_context import (
+    change_file_groups, draft_section, paper_source, section_fingerprint, standalone_unnumbered_pages,
+)
 from pydantic import Field
 from fastapi.responses import Response
 from .ocr_document import Region
@@ -62,11 +69,132 @@ def sheet_info(db, sheet):
             'reason': a.reason, 'confirmed': a.confirmed, 'source': a.source, 'question': items[a.item_id].snapshot} for a in answers(db, sheet)]}
 
 
-def draft_info(db, draft):
-    receipts = list(db.scalars(select(OCRImportReceipt).where(OCRImportReceipt.draft_id == draft.draft_id)))
+def draft_info(db, draft, receipts=None):
+    if receipts is None:
+        receipts = list(db.scalars(select(OCRImportReceipt).where(OCRImportReceipt.draft_id == draft.draft_id)))
     return {'draft_id': draft.draft_id, 'revision': draft.revision, 'label': draft.label, 'data': draft.data,
             'sources': draft.sources, 'field_origins': draft.field_origins, 'audit': draft.audit,
             'imports': [{'revision': r.revision, 'question_id': r.question_id, 'bank_id': r.bank_id} for r in receipts]}
+
+
+def page_info(page):
+    return {'page_id': page.page_id, 'file_id': page.file_id, 'number': page.number,
+            'preview_ready': bool(page.preview_key), 'text': page.text, 'revision': page.revision,
+            'provider': page.provider, 'needs_review': page.needs_review, 'fallback_reason': page.fallback_reason,
+            'geometry': page.geometry, 'extracted': page.extracted, 'content_document': page.content_document}
+
+
+def paper_progress(db, batch):
+    pages, sections, recognition = paper_source(db, batch, text_only=True)
+    prepare = {job.file_id: job for job in db.scalars(select(OCRJob).options(load_only(
+        OCRJob.file_id, OCRJob.state, OCRJob.error_code, OCRJob.retry_at)).where(OCRJob.batch_id == batch.batch_id,
+        OCRJob.kind == 'prepare', OCRJob.generation == batch.generation).order_by(OCRJob.job_id))}
+    rows, states, can_retry = [], Counter(), False
+    for page in pages:
+        job = recognition.get(page.page_id) or (prepare.get(page.file_id) if not page.preview_key else None)
+        state, error = ('succeeded' if (page.provider or page.text.strip()) else 'unsubmitted'), None
+        if job:
+            state = 'waiting' if job.state == 'pending' and job.retry_at else job.state
+            error = job.error_code
+            can_retry = can_retry or pipeline.recognition_retryable(job)
+        footer = re.findall(r'第\s*(\d+)\s*页\s*[/／]?\s*共\s*\d+\s*页', page.text)
+        printed = int(footer[-1]) if state == 'succeeded' and len(set(footer)) == 1 else None
+        states[state] += 1
+        rows.append({'page_id': page.page_id, 'file_id': page.file_id, 'number': page.number,
+                     'printed_number': printed, 'revision': page.revision, 'preview_ready': bool(page.preview_key),
+                     'state': state, 'error': error})
+    query = select(OCRQuestionDraft).options(load_only(
+        OCRQuestionDraft.draft_id, OCRQuestionDraft.revision, OCRQuestionDraft.label, OCRQuestionDraft.sources,
+        OCRQuestionDraft.source_fingerprint, OCRQuestionDraft.paper_scope)).where(OCRQuestionDraft.batch_id == batch.batch_id)
+    reviewable_ids = set(db.scalars(select(OCRQuestionDraft.draft_id).where(
+        OCRQuestionDraft.batch_id == batch.batch_id, OCRQuestionDraft.data['answer'].as_string() != '',
+        func.json_array_length(OCRQuestionDraft.data['knowledge_points']) > 0)))
+    drafts = list(db.scalars(query))
+    page_order = {page.page_id: index for index, page in enumerate(pages)}
+    page_versions = {page.page_id: page.revision for page in pages}
+
+    def order(draft):
+        section = draft_section(draft, sections)
+        if section:
+            return page_order[section['owner_page_id']], section['start'], draft.draft_id
+        first = min((page_order.get(src['page_id'], len(pages)) for src in draft.sources), default=len(pages))
+        return first, 0, draft.draft_id
+
+    drafts.sort(key=order)
+    receipts = {}
+    for receipt in db.scalars(select(OCRImportReceipt).join(OCRQuestionDraft).options(load_only(
+            OCRImportReceipt.draft_id, OCRImportReceipt.revision, OCRImportReceipt.question_id, OCRImportReceipt.bank_id))
+            .where(OCRQuestionDraft.batch_id == batch.batch_id)):
+        receipts.setdefault(receipt.draft_id, []).append(receipt)
+    saved_ids = {draft.draft_id for draft in drafts if any(
+        receipt.revision == draft.revision for receipt in receipts.get(draft.draft_id, ()))}
+    saved = len(saved_ids)
+    signatures = {section_fingerprint(section) for section in sections.values()
+                  if section['end'] is not None and not section['ambiguous']}
+    completed = {draft.source_fingerprint for draft in drafts}
+    unnumbered = {page.page_id for page in standalone_unnumbered_pages(pages, sections, recognition, batch.paper_groups)}
+    extracting, failures = set(), {}
+    extract_query = select(OCRJob.page_id, OCRJob.payload, OCRJob.state, OCRJob.error_code,
+        OCRJob.result['output']['question_errors']).where(
+            OCRJob.batch_id == batch.batch_id, OCRJob.kind == 'extract', OCRJob.generation == batch.generation)
+    fallback_running = set()
+    for page_id, payload, state, error, item_errors in db.execute(extract_query.order_by(OCRJob.job_id)):
+        if ('paper_context' not in payload or page_versions.get(page_id) != payload['revision']
+                or any(page_versions.get(int(key)) != revision
+                       for key, revision in payload.get('boundary_revisions', {}).items())):
+            continue
+        for label, identity in payload['question_versions'].items():
+            if identity in signatures - completed:
+                if state in ('pending', 'running'):
+                    extracting.add(identity)
+                    failures.pop(identity, None)
+                elif state == 'failed' or item_errors and label in item_errors:
+                    failures[identity] = (label, page_id, (item_errors or {}).get(label, error))
+        if not payload['question_versions'] and page_id in unnumbered:
+            if state in ('pending', 'running'):
+                fallback_running.add(page_id)
+                failures.pop(page_id, None)
+            elif state == 'failed':
+                failures[page_id] = ('', page_id, error)
+    pending = [{'label': section['label'], 'page_id': section['owner_page_id'],
+                'needed_page_id': section['missing_page_id'],
+                'reason': 'ambiguous_extracted_question_labels' if section['ambiguous'] else 'waiting_for_page',
+                'conflict_pages': section['conflict_pages']} for section in sections.values()
+               if section['end'] is None or section['ambiguous']]
+    pending.extend({'label': label, 'page_id': page_id, 'reason': error}
+                   for label, page_id, error in failures.values())
+    papers = logical_papers(pages, batch.paper_groups)
+    expected = None
+    if len(papers) == 1 and papers[0] and papers[0][0].page_id not in recognition:
+        match = TOTAL.search(papers[0][0].text[:2500])
+        if match:
+            expected = int(match[1])
+    labels = [section['label'] for section in sections.values()]
+    numeric = [int(label) for label in labels if label.isdecimal()]
+    continuous = (len(numeric) == len(labels) and (len(numeric) > 1 or numeric == [1])
+                  and numeric == sorted(set(numeric)) and 1 <= numeric[0] <= numeric[-1] <= (expected or 0)
+                  and not any(section['ambiguous'] for section in sections.values()))
+    missing = sorted(set(map(str, range(1, expected + 1))) - set(labels), key=int) if expected and continuous else []
+    active = bool(sum(states[k] for k in ('pending', 'waiting', 'running')) or extracting or fallback_running)
+    ready = len(signatures - completed - extracting) + len(unnumbered - fallback_running)
+    gaps = bool(pending or missing or states['succeeded'] < len(pages) or signatures - completed
+                or expected is not None and len(drafts) < expected)
+    status = ('cancelled' if batch.cancelled else 'processing' if active else
+              'complete' if saved and saved == len(drafts) and not gaps else 'partial' if saved else
+              'failed' if (states['failed'] or failures or any(q['reason'].startswith('ambiguous') for q in pending))
+              and not drafts else 'needs_review')
+    return {'batch_id': batch.batch_id, 'revision': batch.revision, 'active': active, 'status': status,
+            'purpose': batch.purpose, 'cancelled': batch.cancelled,
+            'draft_versions': [{'draft_id': d.draft_id, 'revision': d.revision, 'label': d.label,
+                                'page_id': d.sources[0]['page_id'] if d.sources else None,
+                                'review_state': 'saved' if d.draft_id in saved_ids else
+                                'review' if d.draft_id in reviewable_ids else 'incomplete'}
+                               for d in drafts],
+            'progress': {'pages': rows, 'page_counts': dict(states), 'expected_questions': expected,
+                         'missing_labels': missing, 'pending_questions': pending, 'can_retry': can_retry,
+                         'can_extract': ready > 0, 'question_counts': {'ready': ready,
+                             'extracting': len(extracting) + len(fallback_running), 'extracted': len(drafts),
+                             'pending': len(pending) - len(failures), 'failed': len(failures), 'saved': saved}}}, drafts, receipts
 
 
 def batch_info(db, batch):
@@ -74,7 +202,13 @@ def batch_info(db, batch):
     active = any(j.state in ('pending', 'running') for j in jobs)
     failed = any(j.state == 'failed' and j.generation == batch.generation for j in jobs)
     sheets = [sheet_info(db, s) for s in db.scalars(select(OCRSheet).where(OCRSheet.batch_id == batch.batch_id).order_by(OCRSheet.sheet_id))]
-    drafts = [draft_info(db, d) for d in db.scalars(select(OCRQuestionDraft).where(OCRQuestionDraft.batch_id == batch.batch_id).order_by(OCRQuestionDraft.draft_id))]
+    if batch.purpose == 'question_paper':
+        progress, ordered, receipts = paper_progress(db, batch)
+        drafts = [draft_info(db, draft, receipts.get(draft.draft_id, ())) for draft in ordered]
+    else:
+        progress = {}
+        drafts = [draft_info(db, draft) for draft in db.scalars(select(OCRQuestionDraft).where(
+            OCRQuestionDraft.batch_id == batch.batch_id).order_by(OCRQuestionDraft.draft_id))]
     saved = sum(s['state'] == 'published' for s in sheets) if batch.purpose == 'answer_sheet' else sum(any(r['revision'] == d['revision'] for r in d['imports']) for d in drafts)
     total = len(sheets) if batch.purpose == 'answer_sheet' else len(drafts)
     status = ('cancelled' if batch.cancelled else 'processing' if active else 'complete' if total and saved == total
@@ -85,14 +219,12 @@ def batch_info(db, batch):
         'graded_at': max(((j.result or {}).get('completed_at', '') for j in jobs if j.kind == 'grade' and j.state == 'succeeded'), default='') or None,
         'files': [{'file_id': f.file_id, 'name': f.name, 'page_count': f.page_count, 'media_type': f.media_type}
                   for f in db.scalars(select(OCRFile).where(OCRFile.batch_id == batch.batch_id).order_by(OCRFile.position))],
-        'pages': [{'page_id': p.page_id, 'file_id': p.file_id, 'number': p.number, 'preview_ready': bool(p.preview_key),
-            'text': p.text, 'revision': p.revision, 'provider': p.provider, 'needs_review': p.needs_review,
-            'fallback_reason': p.fallback_reason, 'geometry': p.geometry, 'extracted': p.extracted,
-            'content_document': p.content_document}
+        'pages': [page_info(p)
             for p in db.scalars(select(OCRPage).where(OCRPage.batch_id == batch.batch_id).order_by(OCRPage.file_id, OCRPage.number))],
         'jobs': [{'job_id': j.job_id, 'kind': j.kind, 'state': j.state, 'page_id': j.page_id, 'file_id': j.file_id,
                   'sheet_id': j.sheet_id, 'error': j.error_code, 'attempts': j.attempts} for j in jobs],
-        'sheets': sheets, 'drafts': drafts}
+        'sheets': sheets, 'drafts': drafts, **progress,
+        **({'paper_groups': batch.paper_groups or []} if progress else {})}
 
 
 @router.get('/capabilities')
@@ -121,12 +253,47 @@ def batches(db: DB, user: BankUser, offset: Offset = 0, limit: Limit = 20,
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(OCRBatch.batch_id.desc()).offset(offset).limit(limit))
     return {'items': [{'batch_id': b.batch_id, 'purpose': b.purpose, 'created_at': b.created_at,
-                       'session_state': b.session_state, 'class_id': b.class_id} for b in rows], 'total': total}
+                       'session_state': b.session_state, 'class_id': b.class_id,
+                       'name': db.scalar(select(OCRFile.name).where(OCRFile.batch_id == b.batch_id)
+                                         .order_by(OCRFile.position).limit(1))} for b in rows], 'total': total}
 
 
 @router.get('/batches/{batch_id}')
-def batch(batch_id: PositiveID, db: DB, user: BankUser):
+def batch(batch_id: PositiveID, db: DB, user: BankUser, view: Literal['full', 'progress'] = 'full'):
+    selected = batch_guard(db, user, batch_id)
+    if view == 'progress' and selected.purpose == 'question_paper':
+        return paper_progress(db, selected)[0]
+    return batch_info(db, selected)
+
+
+@router.post('/batches/{batch_id}/extract')
+def extract_paper(batch_id: PositiveID, data: Command, db: DB, user: BankUser):
+    pipeline.extract_paper(db, user, batch_id, data)
     return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.post('/batches/{batch_id}/paper-groups')
+def set_paper_groups(batch_id: PositiveID, data: PaperGroups, db: DB, user: BankUser):
+    change_file_groups(db, user, batch_id, data)
+    return batch_info(db, batch_guard(db, user, batch_id))
+
+
+@router.get('/pages/{page_id}/detail')
+def page_detail(page_id: PositiveID, db: DB, user: BankUser):
+    page = db.get(OCRPage, page_id)
+    if not page:
+        raise HTTPException(404, '页面不存在')
+    batch_guard(db, user, page.batch_id)
+    return page_info(page)
+
+
+@router.get('/drafts/{draft_id}')
+def draft_detail(draft_id: PositiveID, db: DB, user: BankUser):
+    draft = db.get(OCRQuestionDraft, draft_id)
+    if not draft:
+        raise HTTPException(404, '题目草稿不存在')
+    batch_guard(db, user, draft.batch_id)
+    return draft_info(db, draft)
 
 
 @router.delete('/batches/{batch_id}')

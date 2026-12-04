@@ -1,5 +1,5 @@
 """Private OCR evidence, revisioned drafts and durable processing receipts."""
-from sqlalchemy import (Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Integer,
+from sqlalchemy import (Boolean, CheckConstraint, ForeignKey, ForeignKeyConstraint, Index, Integer,
                         JSON, Numeric, String, Text, UniqueConstraint, event)
 from sqlalchemy.orm import Mapped, mapped_column
 from .database import Base, UTCDateTime, utcnow
@@ -19,6 +19,7 @@ class OCRBatch(Base):
     request_hash: Mapped[str] = mapped_column(String(64))
     revision: Mapped[int] = mapped_column(default=0)
     generation: Mapped[int] = mapped_column(default=0)
+    paper_groups: Mapped[list[list[int]] | None] = mapped_column(JSON(none_as_null=True))
     session_state: Mapped[str] = mapped_column(String(20), default='UPLOADED')
     cancelled: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[object] = mapped_column(UTCDateTime(), default=utcnow)
@@ -130,7 +131,8 @@ class OCRJob(Base):
     __table_args__ = (UniqueConstraint('batch_id', 'kind', 'target_key', 'input_key'),
                      ForeignKeyConstraint(['page_id', 'batch_id'], ['ocr_pages.page_id', 'ocr_pages.batch_id']),
                      ForeignKeyConstraint(['file_id', 'batch_id'], ['ocr_files.file_id', 'ocr_files.batch_id']),
-                     ForeignKeyConstraint(['sheet_id', 'batch_id'], ['ocr_sheets.sheet_id', 'ocr_sheets.batch_id']))
+                     ForeignKeyConstraint(['sheet_id', 'batch_id'], ['ocr_sheets.sheet_id', 'ocr_sheets.batch_id']),
+                     Index('ix_ocr_jobs_state_retry_at', 'state', 'retry_at'))
     job_id: Mapped[int] = mapped_column(primary_key=True)
     batch_id: Mapped[int] = mapped_column(ForeignKey('ocr_batches.batch_id'), index=True)
     kind: Mapped[str] = mapped_column(String(30))
@@ -146,6 +148,8 @@ class OCRJob(Base):
     token: Mapped[str | None] = mapped_column(String(64))
     lease_until: Mapped[object | None] = mapped_column(UTCDateTime())
     attempts: Mapped[int] = mapped_column(default=0)
+    retry_at: Mapped[object | None] = mapped_column(UTCDateTime())
+    rate_retries: Mapped[int] = mapped_column(default=0, server_default='0')
     error_code: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[object] = mapped_column(UTCDateTime(), default=utcnow)
 
@@ -182,6 +186,8 @@ class OCRQuestionDraft(Base):
     data: Mapped[dict] = mapped_column(JSON, default=dict)
     sources: Mapped[list] = mapped_column(JSON, default=list)
     field_origins: Mapped[dict] = mapped_column(JSON, default=dict, server_default='{}')
+    source_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    paper_scope: Mapped[str | None] = mapped_column(String(120))
     revision: Mapped[int] = mapped_column(default=0)
     audit: Mapped[dict | None] = mapped_column(JSON)
     audit_hash: Mapped[str | None] = mapped_column(String(64))

@@ -21,6 +21,10 @@ class Command(Version):
     request_key: Key
 
 
+class PaperGroups(Version):
+    groups: list[Annotated[list[ID], Field(min_length=2, max_length=10)]] = Field(max_length=5)
+
+
 class PageEdit(Version):
     text: str = Field(max_length=60000)
     multiple_students: bool | None = None

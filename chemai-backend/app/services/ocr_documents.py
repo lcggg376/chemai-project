@@ -3,7 +3,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import select
 
-from ..ocr_models import OCRPage, OCREvidence, OCRJob, OCRQuestionDraft, OCRImportReceipt, OCRAudit
+from ..ocr_models import OCRBatch, OCRFile, OCRPage, OCREvidence, OCRJob, OCRQuestionDraft, OCRImportReceipt, OCRAudit
 from ..ocr_document import ContentDocument, VisualContent
 from ..ocr_schemas import PageEdit
 from .ocr_common import batch_guard, version, transaction, audit
@@ -31,8 +31,16 @@ def rebuild(db, user, page_id):
     doc = BaiduOCR.normalize(result['raw'], result['size'])['content_document']
     doc['regions'] = (page.content_document or {}).get('regions', [])
     if page.preview_key:
+        from .ocr_fidelity import apply_pdf_text
         from .ocr_layout import suggest
-        from .ocr_media import private_path
+        from .ocr_media import native_pdf_text, private_path
+        native = result.get('native_pdf_lines')
+        if native is None and db.get(OCRBatch, page.batch_id).purpose == 'question_paper':
+            source = db.get(OCRFile, page.file_id)
+            if source.media_type == 'application/pdf':
+                native = native_pdf_text(private_path(source.storage_key), page.number, result['size'])
+        if native:
+            doc = apply_pdf_text(doc, native)
         doc = suggest(private_path(page.preview_key), doc)
     doc['evidence_id'] = evidence.evidence_id
     return {'revision': page.revision, 'document': ContentDocument.model_validate(doc).model_dump(mode='json'),

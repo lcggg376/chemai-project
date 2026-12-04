@@ -63,7 +63,9 @@ def test_late_next_page_reference_updates_previous_question_without_creating_a_d
         pipeline.accept_ocr(db, db.get(OCRBatch, identity), second,
             {'text': '【答案】 B\n【解析】第八题解析\n续行与$SO_{2}$\n【知识点】因果关系\n9.第九题\n【答案】 C',
              'provider': 'test', 'needs_review': True})
-        save(db, identity, second_id, [question('8'), question('9')]); db.commit()
+        # The teacher starts extraction again after the continuation is present.
+        save(db, identity, page_id, [question('8')])
+        save(db, identity, second_id, [question('9')]); db.commit()
     drafts = {d['label']: d for d in get_batch(client, headers, identity)['drafts']}
     assert set(drafts) == {'7', '8', '9'}
     assert drafts['7']['data']['answer'] == 'A' and drafts['7']['data']['analysis'] == '第七题解析'
@@ -99,22 +101,22 @@ def test_reference_page_finishing_first_never_creates_a_ghost_question(client, e
 def test_reference_does_not_cross_unproven_boundaries(second_file, number, text):
     pages = [SimpleNamespace(page_id=1, file_id=1, number=0, text='7.题干', revision=0),
              SimpleNamespace(page_id=2, file_id=second_file, number=number, text=text, revision=0)]
-    assert source_metadata(source_sections(pages)[(1, '7')])['answer'] == ''
+    assert source_metadata(source_sections(pages)[('1:0', '7')])['answer'] == ''
 
 
 def test_later_explicit_numbered_answer_section_is_associated_without_guessing():
     pages = [SimpleNamespace(page_id=1, file_id=1, number=0, text='7.第七题\n8.第八题', revision=0),
              SimpleNamespace(page_id=2, file_id=1, number=1, text='7.【答案】 A\n【解析】第七题\n8.【答案】 B', revision=0)]
     sections = source_sections(pages)
-    assert source_metadata(sections[(1, '7')])['answer'] == 'A'
-    assert source_metadata(sections[(1, '8')])['answer'] == 'B'
+    assert source_metadata(sections[('1:0', '7')])['answer'] == 'A'
+    assert source_metadata(sections[('1:0', '8')])['answer'] == 'B'
     assert tags(['重复', '重复', '', 'x'*101] + [str(i) for i in range(25)]) == ['重复'] + [str(i) for i in range(19)]
 
 
 def test_inline_original_headers_and_student_text_do_not_leak_into_reference_answers():
     page = SimpleNamespace(page_id=1, file_id=1, number=0, revision=0,
-        text='1.题干\n【答案】选b项【解析】第一行 $H_{2}O$\n第二行\n【知识点】化学式\n学生答案：D')
-    source = source_metadata(source_sections([page])[(1, '1')])
+        text='1.题干\n【答案】选b项\n①\n【解析】第一行 $H_{2}O$\n第二行\n【知识点】化学式\n学生答案：D')
+    source = source_metadata(source_sections([page])[('1:0', '1')])
     data, origins = apply_metadata(question('1')['data'], source)
     assert data['answer'] == 'B' and data['analysis'] == '第一行 $H_{2}O$\n第二行'
     assert data['knowledge_points'] == ['化学式'] and origins['knowledge_points'] == 'extracted'
@@ -124,11 +126,11 @@ def test_parenthesized_question_boundaries_and_explicit_analysis_steps_remain_se
     page = SimpleNamespace(page_id=1, file_id=1, number=0, revision=0,
         text='7.题干\n【答案】A\n【解析】原文解析\n1.推理步骤一\n2.推理步骤二\n8) 新题\n【答案】B\n【解析】新题解析\n（9）另一题\n【答案】C')
     sections = source_sections([page])
-    seventh = source_metadata(sections[(1, '7')])
+    seventh = source_metadata(sections[('1:0', '7')])
     assert seventh['answer'] == 'A'
     assert seventh['analysis'] == '原文解析\n1.推理步骤一\n2.推理步骤二'
-    assert source_metadata(sections[(1, '8')])['answer'] == 'B'
-    assert source_metadata(sections[(1, '9')])['answer'] == 'C'
+    assert source_metadata(sections[('1:0', '8')])['answer'] == 'B'
+    assert source_metadata(sections[('1:0', '9')])['answer'] == 'C'
 
 
 def test_unnumbered_single_question_preserves_explicit_source_metadata(client, engine, seeded):
@@ -181,8 +183,10 @@ def test_explicit_reextract_runs_after_success_and_fences_repeat_or_unauthorized
     result = client.post(path, headers=headers, json={'revision': before['revision']})
     assert result.status_code == 200
     assert result.json()['pages'][0]['text'] == before['text']
-    assert client.post(path, headers=headers, json={'revision': before['revision']}).status_code == 409
-    assert client.post(path, headers=headers, json={'revision': result.json()['pages'][0]['revision']}).status_code == 409
+    repeated = client.post(path, headers=headers, json={'revision': before['revision']})
+    assert repeated.status_code == 200
+    assert repeated.json()['pages'][0]['revision'] == before['revision']
+    assert len(repeated.json()['jobs']) == len(result.json()['jobs'])
     calls = []
     def model(prompt, payload):
         calls.append(payload)

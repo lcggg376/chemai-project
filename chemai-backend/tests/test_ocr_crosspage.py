@@ -45,15 +45,24 @@ def two_pages(client, engine, seeded, *, ready=True):
     return headers, identity, ids
 
 
-def model_capture(monkeypatch):
+def extract_batch(client, headers, identity, key):
+    batch = get_batch(client, headers, identity)
+    response = client.post(f'/api/ocr/batches/{identity}/extract', headers=headers,
+                           json={'revision': batch['revision'], 'request_key': key})
+    assert response.status_code == 200, response.text
+
+
+def model_capture(monkeypatch, labels=('11', '12', '13')):
     calls = []
     def model(prompt, payload):
         calls.append(deepcopy(payload))
-        assert payload['owned_labels'] == ['11', '12', '13']
+        assert payload['owned_labels'] == list(labels)
         assert '由结构不能推测出对应性质的是' in payload['text']
         assert '$SO_{3}$具有氧化性' in payload['text']
         assert len(payload['source_pages']) == 2
-        return complete_output()
+        output = complete_output()
+        output['questions'] = [item for item in output['questions'] if item['label'] in labels]
+        return output
     monkeypatch.setattr(providers, 'model_json', model)
     return calls
 
@@ -62,12 +71,15 @@ def model_capture(monkeypatch):
 def test_real_split_question_waits_for_both_ocr_pages_and_has_one_owner(client, engine, seeded, monkeypatch, order):
     headers, identity, ids = two_pages(client, engine, seeded, ready=False)
     calls = model_capture(monkeypatch)
-    for step, position in enumerate(order):
+    for position in order:
         with Session(engine) as db:
             pipeline.accept_ocr(db, db.get(OCRBatch, identity), db.get(OCRPage, ids[position]),
                 {'text': CAPTURE['texts'][position], 'provider': 'test', 'needs_review': True})
-            assert db.query(OCRJob).filter_by(kind='extract').count() == step
+            assert db.query(OCRJob).filter_by(kind='extract').count() == 0
             db.commit()
+    drain(engine)
+    assert calls == [] and get_batch(client, headers, identity)['drafts'] == []
+    extract_batch(client, headers, identity, 'extract-crosspage')
     drain(engine)
     batch = get_batch(client, headers, identity)
     assert len(calls) == 1 and len(batch['drafts']) == 3 and not batch['active']
@@ -94,11 +106,14 @@ def test_retrying_both_legacy_failures_upgrades_to_one_context_job(client, engin
     assert client.post(f'/api/ocr/batches/{identity}/retry', headers=headers,
                        json={'revision': batch['revision'], 'request_key': 'retry-crosspage'}).status_code == 200
     drain(engine)
+    assert calls == [] and get_batch(client, headers, identity)['drafts'] == []
+    extract_batch(client, headers, identity, 'extract-after-legacy-retry')
+    drain(engine)
     batch = get_batch(client, headers, identity)
     assert len(calls) == 1 and len(batch['drafts']) == 3 and not batch['active']
     with Session(engine) as db:
         jobs = db.scalars(select(OCRJob).where(OCRJob.kind == 'extract').order_by(OCRJob.job_id)).all()
-        assert [j.state for j in jobs] == ['cancelled', 'cancelled', 'succeeded']
+        assert [j.state for j in jobs] == ['failed', 'failed', 'succeeded']
         assert [j.result['completed'] for j in jobs[:2]] == [False, False]
 
 
@@ -121,13 +136,13 @@ def test_split_question_cannot_be_silently_dropped_or_marked_complete(client, en
     if failure == 'missing_question':
         output['questions'].pop()
     monkeypatch.setattr(providers, 'model_json', lambda *_: output)
-    before = get_batch(client, headers, identity)['pages'][1]
-    assert client.post(f'/api/ocr/pages/{ids[1]}/extract', headers=headers, json={'revision': before['revision']}).status_code == 200
+    extract_batch(client, headers, identity, 'extract-incomplete')
     drain(engine)
     batch = get_batch(client, headers, identity)
-    assert batch['drafts'] == []
-    assert any(j['error'] == ('incomplete_extracted_questions' if failure == 'missing_question' else 'invalid_extracted_options')
-               for j in batch['jobs'])
+    assert [draft['label'] for draft in batch['drafts']] == ['11', '12']
+    assert batch['status'] != 'complete'
+    reason = 'incomplete_extracted_questions' if failure == 'missing_question' else 'invalid_extracted_options'
+    assert {'label': '13', 'page_id': ids[0], 'reason': reason} in batch['progress']['pending_questions']
 
 
 @pytest.mark.parametrize('change', ['modify', 'expand', 'shrink'])
@@ -147,6 +162,10 @@ def test_context_revision_and_membership_changes_fence_old_output_and_schedule_o
     with Session(engine) as db:
         batch = db.get(OCRBatch, identity)
         assert not pipeline.current(db, db.get(OCRJob, old_id), batch)
+        assert db.query(OCRJob).filter_by(kind='extract', page_id=ids[0]).count() == 1
+    extract_batch(client, headers, identity, f'extract-boundary-{change}')
+    with Session(engine) as db:
+        batch = db.get(OCRBatch, identity)
         jobs = db.scalars(select(OCRJob).where(OCRJob.kind == 'extract', OCRJob.page_id == ids[0]).order_by(OCRJob.job_id)).all()
         assert len(jobs) == 2 and pipeline.current(db, jobs[-1], batch)
         if change == 'shrink':
@@ -157,24 +176,34 @@ def test_context_revision_and_membership_changes_fence_old_output_and_schedule_o
 
 def test_reextracting_continuation_preserves_teacher_and_imported_drafts(client, engine, seeded, monkeypatch):
     headers, identity, ids = two_pages(client, engine, seeded)
-    model_capture(monkeypatch)
-    for iteration in range(2):
-        page = get_batch(client, headers, identity)['pages'][1]
-        assert client.post(f'/api/ocr/pages/{ids[1]}/extract', headers=headers, json={'revision': page['revision']}).status_code == 200
-        drain(engine)
-        with Session(engine) as db:
-            drafts = list(db.scalars(select(OCRQuestionDraft).order_by(OCRQuestionDraft.label)))
-            if iteration == 0:
-                drafts[0].data = {**drafts[0].data, 'content': '教师修订题干'}
-                drafts[0].field_origins = {**drafts[0].field_origins, 'content': 'teacher'}
-                qid = db.scalar(select(Question.question_id).where(Question.bank_id == seeded['bank']))
-                db.add(OCRImportReceipt(draft_id=drafts[2].draft_id, revision=drafts[2].revision,
-                                       bank_id=seeded['bank'], question_id=qid))
-                frozen = deepcopy((drafts[2].data, drafts[2].sources, drafts[2].revision))
-                db.commit()
-            else:
-                assert drafts[0].data['content'] == '教师修订题干'
-                assert (drafts[2].data, drafts[2].sources, drafts[2].revision) == frozen
+    initial_calls = model_capture(monkeypatch)
+    extract_batch(client, headers, identity, 'extract-before-review')
+    drain(engine)
+    assert len(initial_calls) == 1
+    with Session(engine) as db:
+        drafts = list(db.scalars(select(OCRQuestionDraft).order_by(OCRQuestionDraft.label)))
+        drafts[0].data = {**drafts[0].data, 'content': '教师修订题干'}
+        drafts[0].field_origins = {**drafts[0].field_origins, 'content': 'teacher'}
+        qid = db.scalar(select(Question.question_id).where(Question.bank_id == seeded['bank']))
+        db.add(OCRImportReceipt(draft_id=drafts[2].draft_id, revision=drafts[2].revision,
+                               bank_id=seeded['bank'], question_id=qid))
+        frozen = deepcopy((drafts[2].data, drafts[2].sources, drafts[2].revision))
+        db.commit()
+
+    calls = model_capture(monkeypatch, ('13',))
+    page = get_batch(client, headers, identity)['pages'][1]
+    response = client.patch(f'/api/ocr/pages/{ids[1]}', headers=headers,
+                            json={'revision': page['revision'], 'text': CAPTURE['texts'][1] + '\n补充原文'})
+    assert response.status_code == 200, response.text
+    page = get_batch(client, headers, identity)['pages'][1]
+    response = client.post(f'/api/ocr/pages/{ids[1]}/extract', headers=headers, json={'revision': page['revision']})
+    assert response.status_code == 200, response.text
+    drain(engine)
+    assert len(calls) == 1
+    with Session(engine) as db:
+        drafts = list(db.scalars(select(OCRQuestionDraft).order_by(OCRQuestionDraft.label)))
+        assert drafts[0].data['content'] == '教师修订题干'
+        assert (drafts[2].data, drafts[2].sources, drafts[2].revision) == frozen
 
 
 @pytest.mark.parametrize('file_id,number', [(2, 0), (1, 2)])
@@ -201,18 +230,26 @@ def test_repeated_short_table_labels_do_not_pull_next_question_blocks_into_prefi
 def test_ambiguous_source_numbering_is_a_visible_failure_without_paid_extraction(client, engine, seeded, monkeypatch, tail):
     headers = login(client)
     identity = upload(client, headers, seeded, purpose='question_paper').json()['batch_id']; drain(engine)
-    def forbidden(*_):
-        raise AssertionError('Ambiguous question numbering must be resolved before the model request')
-    monkeypatch.setattr(providers, 'model_json', forbidden)
+    calls = []
+
+    def only_unambiguous_question(_, payload):
+        calls.append(payload['owned_labels'])
+        return {'questions': [{'label': '2', 'data': {'content': '另一道完整题', 'options': ['一', '二', '三', '四']}}]}
+
+    monkeypatch.setattr(providers, 'model_json', only_unambiguous_question)
     with Session(engine) as db:
         page = db.scalar(select(OCRPage).where(OCRPage.batch_id == identity))
         pipeline.accept_ocr(db, db.get(OCRBatch, identity), page,
             {'text': '1.第一题\nA.一\nB.二\nC.三\nD.四\n1.同号另一题' + tail, 'provider': 'test', 'needs_review': True})
         db.commit()
+    extract_batch(client, headers, identity, 'extract-ambiguous')
     drain(engine)
     batch = get_batch(client, headers, identity)
-    assert batch['status'] == 'failed' and not batch['active'] and batch['drafts'] == []
-    assert any(j['error'] == 'ambiguous_extracted_question_labels' for j in batch['jobs'])
+    assert calls == ([['2']] if tail else [])
+    assert [draft['label'] for draft in batch['drafts']] == (['2'] if tail else [])
+    assert not batch['active'] and batch['status'] != 'complete'
+    assert any(question['label'] == '1' and question['reason'] == 'ambiguous_extracted_question_labels'
+               and question['conflict_pages'] for question in batch['progress']['pending_questions'])
 
 
 def test_multiline_provider_block_keeps_text_without_cross_question_leakage():
@@ -241,15 +278,17 @@ def test_context_round_trip_does_not_reuse_obsolete_prior_job(client, engine, se
         first_jobs = pipeline.enqueue_paper_extractions(db, batch, second.file_id)
         original = next(j for j in first_jobs if j.page_id == ids[0]); original.state = original_state
         second.text = CAPTURE['texts'][1]; second.revision += 1
-        middle = pipeline.enqueue_page_extraction(db, batch, second)
+        middle = pipeline.enqueue_paper_extractions(db, batch, second.file_id)
         middle_owner = next(j for j in middle if j.page_id == ids[0]); middle_owner.state = 'succeeded'
         second.text = '14.另一题'; second.revision += 1
-        final = pipeline.enqueue_page_extraction(db, batch, second)
+        final = pipeline.enqueue_paper_extractions(db, batch, second.file_id)
         final_owner = next(j for j in final if j.page_id == ids[0])
         assert final_owner.job_id not in (original.job_id, middle_owner.job_id)
         assert final_owner.state == 'pending' and pipeline.current(db, final_owner, batch)
         assert str(ids[1]) not in final_owner.payload['source_revisions']
-        assert final_owner.payload['file_revisions'][str(ids[1])] == second.revision
+        assert final_owner.payload['boundary_revisions'][str(ids[1])] == second.revision
+        assert final_owner.payload['question_versions']['13'] == original.payload['question_versions']['13']
+        assert final_owner.payload['question_versions']['13'] != middle_owner.payload['question_versions']['13']
 
 
 def test_failed_new_ocr_cannot_reuse_previous_run_cached_text(client, engine, seeded):
@@ -263,8 +302,10 @@ def test_failed_new_ocr_cannot_reuse_previous_run_cached_text(client, engine, se
         first.revision += 1
         failed = pipeline.enqueue(db, batch, 'ocr', f'page:{second.page_id}', {'revision': second.revision}, page_id=second.page_id)
         failed.state = 'failed'
-        assert pipeline.enqueue_paper_extractions(db, batch, first.file_id) is None
-        assert db.query(OCRJob).filter_by(kind='extract').count() == 0
+        db.flush()
+        jobs = pipeline.enqueue_paper_extractions(db, batch, first.file_id)
+        assert len(jobs) == 1 and jobs[0].payload['owned_labels'] == ['11', '12']
+        assert str(second.page_id) not in jobs[0].payload['source_revisions']
 
 
 def reference_table_document():
@@ -429,6 +470,7 @@ def test_same_number_in_another_file_is_not_migrated_or_treated_as_duplicate(cli
             storage_key='other-file-'+original_file.storage_key, sha256=original_file.sha256, size=original_file.size, page_count=1)
         db.add(another); db.flush()
         second.file_id, second.number, second.text = another.file_id, 0, '13.另一文件题目\n【答案】D'
+        db.get(OCRQuestionDraft, before['id']).paper_scope = f'{another.file_id}:0'
         original_file.page_count = 1
         first = db.get(OCRPage, ids[0]); first.text += '\nA.甲\nB.乙\nC.丙\nD.丁\n【答案】B'
         db.commit()

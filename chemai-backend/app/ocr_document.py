@@ -86,6 +86,13 @@ class TextBlock(ContentModel):
     kind: Literal['text', 'answer_control'] = 'text'
 
 
+class PDFTextCheck(ContentModel):
+    block_id: str
+    native_text: str = Field(min_length=1, max_length=512)
+    location: Rectangle
+    status: Literal['adopted', 'needs_review']
+
+
 class TableCell(ContentModel):
     row: int = Field(ge=0, lt=50)
     column: int = Field(ge=0, lt=20)
@@ -111,6 +118,7 @@ class ContentDocument(ContentModel):
     formulas: list[FormulaCandidate] = Field(default_factory=list, max_length=2000)
     regions: list[Region] = Field(default_factory=list, max_length=100)
     layouts: list[TableLayout] = Field(default_factory=list, max_length=20)
+    pdf_text_checks: list[PDFTextCheck] = Field(default_factory=list, max_length=400)
 
     @model_validator(mode='after')
     def valid_geometry(self):
@@ -133,6 +141,9 @@ class ContentDocument(ContentModel):
                 sum(len(row) for row in r.table.rows) for r in self.regions if r.table) > 400:
             raise ValueError('表格单元格超限')
         block_ids = {b.id for b in self.blocks}
+        if any(check.block_id not in block_ids or not check.location.fits(self.size)
+               for check in self.pdf_text_checks):
+            raise ValueError('PDF文字校核关联无效')
         by_id = {b.id: b for b in self.blocks}
         for formula in self.formulas:
             if formula.text_range is not None:
