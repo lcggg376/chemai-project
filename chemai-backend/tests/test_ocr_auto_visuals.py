@@ -186,6 +186,12 @@ def test_auto_crops_attach_without_manual_boxing_but_public_create_and_permissio
                        json={'revision': before['revision'], 'request_key': 'recognize'})
     assert start.status_code == 200; drain(engine)
     batch = get_batch(client, headers, identity)
+    assert not calls and not batch['drafts']
+    extraction = client.post(f'/api/ocr/batches/{identity}/extract', headers=headers,
+                            json={'revision': batch['revision'], 'request_key': 'extract-flow'})
+    assert extraction.status_code == 200, extraction.text
+    drain(engine)
+    batch = get_batch(client, headers, identity)
     assert len(calls) == 1 and len(batch['drafts']) == 1
     data = batch['drafts'][0]['data']
     assert data['content'] == '能满足转化关系的是'

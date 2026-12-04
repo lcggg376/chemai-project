@@ -1,4 +1,5 @@
 """Shared question input contracts, independent of HTTP route registration."""
+from difflib import SequenceMatcher
 from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from .models import Difficulty, QuestionType
@@ -6,6 +7,27 @@ from .ocr_document import VisualContent
 
 Text = Annotated[str, Field(min_length=1, max_length=20000)]
 Tag = Annotated[str, Field(min_length=1, max_length=100)]
+
+
+def rebase_visual_positions(visuals, before, after):
+    """Keep positions on retained stem lines and preserve the assets if the line was removed."""
+    if before == after or not visuals or not any('after_line' in block for block in visuals.get('blocks', [])):
+        return visuals
+    original = before.strip().splitlines() if isinstance(before, str) else []
+    revised = after.strip().splitlines() if isinstance(after, str) else []
+    matches = SequenceMatcher(None, original, revised, autojunk=False).get_matching_blocks()
+    lines = {start + offset: target + offset
+             for start, target, length in matches for offset in range(length)}
+    blocks = []
+    for block in visuals['blocks']:
+        item = dict(block)
+        position = item.pop('after_line', None)
+        if position == -1 and 0 in lines:
+            item['after_line'] = lines[0] - 1
+        elif position in lines:
+            item['after_line'] = lines[position]
+        blocks.append(item)
+    return {**visuals, 'blocks': blocks}
 
 
 class QuestionData(BaseModel):

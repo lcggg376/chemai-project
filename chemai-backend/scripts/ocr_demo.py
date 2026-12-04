@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import secrets
 import sys
+from collections import Counter
+from threading import Lock
 
 backend = Path(__file__).resolve().parents[1]
 root = backend.parent
@@ -97,6 +99,17 @@ for number, line in enumerate(lines):
 image.save(asset_dir/'answer-card.png')
 image.save(asset_dir/'two-pages.pdf', 'PDF', save_all=True, append_images=[image])
 
+paper_parts = (
+    '1. 水的化学式是什么？\nA. H2\nB. H2O\nC. O2\nD. CO2\n【答案】B\n【知识点】化学式\n2. 二氧化碳的化学式是',
+    'A. CO\nB. O2\nC. CO2\nD. N2\n【答案】C\n【知识点】化学式',
+)
+for index, color in enumerate(('red', 'blue'), start=1):
+    part = Image.new('RGB', (1000, 1400), 'white')
+    drawing = ImageDraw.Draw(part)
+    drawing.rectangle((0, 0, 60, 60), fill=color)
+    drawing.text((90, 90), f'Synthetic OCR question paper, part {index}', fill='black', font_size=30)
+    part.save(asset_dir / f'paper-part{index}.png')
+
 if args.manual_only:
     for name in ('LLM_API_KEY','LLM_BASE_URL','LLM_MODEL','BAIDU_OCR_API_KEY','BAIDU_OCR_SECRET_KEY'):
         os.environ.pop(name, None)
@@ -114,9 +127,24 @@ if not args.real_providers and not args.manual_only:
         return result
     providers.capabilities = fixture_capabilities
     text = '\n'.join(lines)
-    def recognized(*args, **kwargs):
-        return {'text': text, 'lines': [], 'provider': 'fixture:baidu', 'needs_review': True,
-                'raw': {'fixture': True, 'text': text}}
+    attempts, attempt_lock = Counter(), Lock()
+
+    def recognized(image_path=None, **kwargs):
+        source = text
+        if image_path is not None:
+            with Image.open(image_path) as image:
+                r, g, b = image.convert('RGB').getpixel((12, 12))
+            if r > 200 and g < 80 and b < 80:
+                source = paper_parts[0]
+            elif b > 200 and r < 80 and g < 80:
+                with attempt_lock:
+                    attempts[image_path] += 1
+                    if attempts[image_path] == 1:
+                        raise providers.ProviderError('baidu_timeout_or_network')
+                source = paper_parts[1]
+        return {'text': source, 'lines': [], 'provider': 'fixture:baidu', 'needs_review': True,
+                'raw': {'fixture': True, 'text': source}}
+
     providers.BAIDU.recognize = recognized
     providers.mineru_pdf = lambda *a, **kw: {0: {**recognized(), 'provider': 'fixture:mineru'}}
     def fixture_model(prompt, payload):
@@ -125,6 +153,14 @@ if not args.real_providers and not args.manual_only:
             return {'tool': 'propose_ocr_save' if '保存' in message else 'propose_ocr_grading' if '批改' in message else 'query_ocr_progress'}
         if 'max_score' in payload:
             return {'score': 3, 'reason': '模拟供应商：过程部分正确，待教师复核', 'basis': ['合成评分依据']}
+        if payload['purpose'] == 'question_paper':
+            examples = {
+                '1': ('水的化学式是什么？', ['H2', 'H2O', 'O2', 'CO2']),
+                '2': ('二氧化碳的化学式是？', ['CO', 'O2', 'CO2', 'N2']),
+            }
+            return {'questions': [{'label': label, 'data': {'content': examples[label][0],
+                'question_type': 'choice', 'options': examples[label][1], 'knowledge_points': ['化学式']}}
+                for label in (payload.get('owned_labels') or ['1']) if label in examples]}
         return {'student_number': 'ocr-001', 'student_name': '验收学生1', 'answers': [
             {'label': '1', 'answer': 'B'}, {'label': '2', 'answer': 'H2O'},
             {'label': '3', 'answer': 'm=nM=2*18=36g'}, {'label': '4', 'answer': 'White copper sulfate turns blue.'}],

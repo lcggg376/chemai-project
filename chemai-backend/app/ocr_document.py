@@ -4,6 +4,9 @@ from typing import Literal, Annotated
 from pydantic import BaseModel, ConfigDict, Field, model_validator, field_validator
 
 
+PROCESSOR_VERSION = '4'
+
+
 class ContentModel(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
@@ -53,6 +56,7 @@ class VisualBlock(ContentModel):
     kind: Literal['image', 'table'] = 'image'
     caption: str = Field(default='', max_length=1000)
     table: TableContent | None = None
+    after_line: int | None = Field(default=None, ge=-1, le=19999, strict=True, exclude_if=lambda value: value is None)
 
 
 class VisualContent(ContentModel):
@@ -86,6 +90,13 @@ class TextBlock(ContentModel):
     kind: Literal['text', 'answer_control'] = 'text'
 
 
+class PDFTextCheck(ContentModel):
+    block_id: str
+    native_text: str = Field(min_length=1, max_length=512)
+    location: Rectangle
+    status: Literal['adopted', 'needs_review']
+
+
 class TableCell(ContentModel):
     row: int = Field(ge=0, lt=50)
     column: int = Field(ge=0, lt=20)
@@ -102,7 +113,7 @@ class TableLayout(ContentModel):
 
 class ContentDocument(ContentModel):
     schema_version: Literal[1] = 1
-    processor_version: Literal['1'] = '1'
+    processor_version: Literal['1', '2', '3', '4'] = PROCESSOR_VERSION
     evidence_id: int | None = Field(default=None, gt=0)
     size: tuple[int, int]
     direction: int | None = None
@@ -111,6 +122,7 @@ class ContentDocument(ContentModel):
     formulas: list[FormulaCandidate] = Field(default_factory=list, max_length=2000)
     regions: list[Region] = Field(default_factory=list, max_length=100)
     layouts: list[TableLayout] = Field(default_factory=list, max_length=20)
+    pdf_text_checks: list[PDFTextCheck] = Field(default_factory=list, max_length=400)
 
     @model_validator(mode='after')
     def valid_geometry(self):
@@ -133,6 +145,9 @@ class ContentDocument(ContentModel):
                 sum(len(row) for row in r.table.rows) for r in self.regions if r.table) > 400:
             raise ValueError('表格单元格超限')
         block_ids = {b.id for b in self.blocks}
+        if any(check.block_id not in block_ids or not check.location.fits(self.size)
+               for check in self.pdf_text_checks):
+            raise ValueError('PDF文字校核关联无效')
         by_id = {b.id: b for b in self.blocks}
         for formula in self.formulas:
             if formula.text_range is not None:

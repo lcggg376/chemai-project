@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from ..ocr_document import ContentDocument, Rectangle
 from ..ocr_schemas import PageEdit
-from .ocr_documents import page_guard, rebuild
+from .ocr_documents import page_guard
 from . import ocr_media, ocr_pipeline
 
 
@@ -39,7 +39,7 @@ def save_regions(db, user, page_id, expected, regions):
     except ValidationError:
         raise HTTPException(422, '图片区域超出页面或内容超限') from None
     return ocr_pipeline.edit_page(db, user, page_id, PageEdit(revision=expected, text=page.text),
-                                  document=validated.model_dump(mode='json'), extract=False)
+                                  document=validated.model_dump(mode='json'), extract=False, regions_only=True)
 
 
 def crop(db, user, page_id, region_id):

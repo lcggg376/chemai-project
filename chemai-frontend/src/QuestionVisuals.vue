@@ -1,9 +1,31 @@
 <script setup>
 import {computed,ref,watch,onBeforeUnmount} from 'vue'
 import {render} from './formula.js'
-const props=defineProps({content:Object,api:Function,slot:{type:String,default:''},diagnosisRecordId:Number,showTableText:{type:Boolean,default:true},showSlotLabel:{type:Boolean,default:true}})
+defineOptions({inheritAttrs:false})
+const props=defineProps({content:Object,api:Function,slot:{type:String,default:''},diagnosisRecordId:Number,showTableText:{type:Boolean,default:true},showSlotLabel:{type:Boolean,default:true},stem:String,stemClass:{type:String,default:'formula-text'},inlineIllustrations:{type:Boolean,default:true}})
 const images=ref([]),error=ref(''),loading=ref(false)
 const blocks=computed(()=>(props.content?.blocks||[]).filter(b=>!props.slot||b.slot===props.slot))
+const presentation=computed(()=>{
+ const figures=images.value.map((image,index)=>({image,key:`figure:${image.asset_id}:${index}`}))
+ if(!props.stem||props.slot!=='content'||!props.inlineIllustrations)return {inline:false,parts:figures}
+ const lines=props.stem.split(/\r?\n/), positions=new Map(), trailing=[]
+ for(const figure of figures){
+  const line=figure.image.after_line
+  if(!Number.isInteger(line)||line< -1||line>=lines.length){trailing.push(figure);continue}
+  if(!positions.has(line))positions.set(line,[])
+  positions.get(line).push(figure)
+ }
+ if(!positions.size)return {inline:false,parts:figures}
+ const parts=[]
+ let from=0
+ for(const line of [...positions.keys()].sort((a,b)=>a-b)){
+  if(from<=line)parts.push({text:lines.slice(from,line+1).join('\n'),key:`text:${from}`})
+  parts.push(...positions.get(line))
+  from=line+1
+ }
+ if(from<lines.length)parts.push({text:lines.slice(from).join('\n'),key:`text:${from}`})
+ return {inline:true,parts:parts.concat(trailing)}
+})
 let generation=0
 function release(){for(const i of images.value)if(i.url)URL.revokeObjectURL(i.url);images.value=[]}
 function hasTable(image){return props.showTableText&&Array.isArray(image.table?.rows)&&image.table.rows.length>0}
@@ -29,18 +51,22 @@ watch(()=>[props.content,props.slot,props.diagnosisRecordId],load,{immediate:tru
 onBeforeUnmount(()=>{generation++;release()})
 </script>
 <template>
+ <div v-if="stem!==undefined&&!presentation.inline" :class="stemClass" v-html="render(stem)"></div>
  <div v-if="blocks.length" class="question-visuals" :class="{'option-visuals':slot&&slot!=='content'}">
   <p v-if="loading" role="status">正在加载试题插图…</p>
   <p v-if="error" class="error" role="alert">{{error}} <button type="button" class="text-button" :disabled="loading" @click="load">重试图片</button></p>
-  <figure v-for="(image,i) in images" :key="image.asset_id+':'+i">
-   <figcaption v-if="image.slot!=='content'&&showSlotLabel">选项 {{image.slot}}</figcaption>
-   <template v-if="hasTable(image)">
-    <div class="visual-table-scroll" tabindex="0" role="region" :aria-label="image.slot==='content'?'题干表格，可横向滚动':'选项 '+image.slot+' 表格，可横向滚动'"><table><tbody><tr v-for="(row,r) in image.table.rows" :key="r"><td v-for="(cell,c) in row" :key="c" v-html="render(cell)"></td></tr></tbody></table></div>
-    <details v-if="image.url" class="original-table"><summary>查看原表图片，核对识别结果</summary><a class="visual-image-link" :href="image.url" target="_blank" rel="noopener" aria-label="查看原表完整图片" title="点击查看原图"><img :src="image.url" :alt="image.caption||'原始表格区域'"></a></details>
-   </template>
-   <a v-else-if="image.url" class="visual-image-link" :href="image.url" target="_blank" rel="noopener" :aria-label="image.slot==='content'?'查看题干完整图片':'查看选项 '+image.slot+' 完整图片'" title="点击查看原图"><img :src="image.url" :alt="image.caption||'试题原图区域'"></a>
-   <figcaption v-if="image.caption">{{image.caption}}</figcaption>
-  </figure>
+  <template v-for="{image,text,key} in presentation.parts" :key="key">
+   <div v-if="!image" :class="stemClass" v-html="render(text)"></div>
+   <figure v-else>
+    <figcaption v-if="image.slot!=='content'&&showSlotLabel">选项 {{image.slot}}</figcaption>
+    <template v-if="hasTable(image)">
+     <div class="visual-table-scroll" tabindex="0" role="region" :aria-label="image.slot==='content'?'题干表格，可横向滚动':'选项 '+image.slot+' 表格，可横向滚动'"><table><tbody><tr v-for="(row,r) in image.table.rows" :key="r"><td v-for="(cell,c) in row" :key="c" v-html="render(cell)"></td></tr></tbody></table></div>
+     <details v-if="image.url" class="original-table"><summary>查看原表图片，核对识别结果</summary><a class="visual-image-link" :href="image.url" target="_blank" rel="noopener" aria-label="查看原表完整图片" title="点击查看原图"><img :src="image.url" :alt="image.caption||'原始表格区域'"></a></details>
+    </template>
+    <a v-else-if="image.url" class="visual-image-link" :href="image.url" target="_blank" rel="noopener" :aria-label="image.slot==='content'?'查看题干完整图片':'查看选项 '+image.slot+' 完整图片'" title="点击查看原图"><img :src="image.url" :alt="image.caption||'试题原图区域'"></a>
+    <figcaption v-if="image.caption">{{image.caption}}</figcaption>
+   </figure>
+  </template>
  </div>
 </template>
 <style scoped>

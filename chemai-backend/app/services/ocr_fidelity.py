@@ -1,9 +1,11 @@
-"""Evidence-only formula reconciliation. Ambiguous matches remain candidates."""
+"""Evidence-only text and formula reconciliation."""
+from difflib import SequenceMatcher
 import re
+from unicodedata import normalize
 
 from pydantic import ValidationError
 
-from ..ocr_document import ContentDocument, FormulaCandidate, Rectangle, TextBlock
+from ..ocr_document import ContentDocument, FormulaCandidate, PDFTextCheck, Rectangle, TextBlock
 
 
 def rectangle(value, size):
@@ -177,3 +179,246 @@ def derive(raw, lines, size):
             offset = sum(len(value) - (b - a) for a, b, _, value in applied if b <= start)
             candidate.text_range = (start + offset, start + offset + len(replacement))
     return ContentDocument(size=tuple(size), direction=raw.get('img_direction'), blocks=blocks, formulas=candidates)
+
+
+_PDF_PUNCTUATION = str.maketrans('，；：．（）', ',;:.()')
+_ROMAN_NUMERAL = re.compile(r'[ⅠⅡⅢⅣⅤⅥⅦⅧⅨⅩⅪⅫ]+')
+_SUB_DIGITS = '₀₁₂₃₄₅₆₇₈₉'
+_BASE_DIGITS = '0123456789'
+_SUBSCRIPTS = str.maketrans(_SUB_DIGITS, _BASE_DIGITS)
+_TO_SUBSCRIPTS = str.maketrans(_BASE_DIGITS, _SUB_DIGITS)
+_TEX_SUBSCRIPTS = re.compile(r'_\{([0-9]{1,4})\}')
+
+
+def _comparison_text(value):
+    characters, ranges = [], []
+    start = 0
+    while start < len(value):
+        if subscript := _TEX_SUBSCRIPTS.match(value, start):
+            characters.extend(subscript[1].translate(_TO_SUBSCRIPTS))
+            ranges.extend([(start, subscript.end())] * len(subscript[1]))
+            start = subscript.end()
+        else:
+            if not value[start].isspace() and value[start] != '$':
+                characters.append(value[start])
+                ranges.append((start, start+1))
+            start += 1
+    return ''.join(characters).translate(_PDF_PUNCTUATION), ranges
+
+
+def _supported_pdf_change(before, after, native, offset):
+    if re.fullmatch(r'[IVX]{1,4}', before) and _ROMAN_NUMERAL.fullmatch(after):
+        expected = normalize('NFKC', after)
+        return before == expected or set(before+expected) == {'I'} and abs(len(before)-len(expected)) == 1
+    # Require a native subscript on an element symbol. An unrelated digit
+    # or a disagreement about a subscript already present needs teacher review.
+    return (bool(re.fullmatch(r'[₀-₉]{1,4}', after))
+            and before in ('', after.translate(_SUBSCRIPTS))
+            and bool(re.search(r'[A-Z][a-z]?$', native[:offset])))
+
+
+def _pdf_changes(block, native, formulas):
+    original, ranges = _comparison_text(block.text)
+    if not 4 <= len(original) <= 512 or len(native) < 4:
+        return None
+    if original == native:
+        return []
+    matching = SequenceMatcher(None, original, native, autojunk=False)
+    if matching.ratio() < .55:
+        return None  # An unrelated text-layer fragment is not a disagreement.
+    if matching.ratio() < .8:
+        return False
+    changes = []
+    for kind, start, stop, begin, end in matching.get_opcodes():
+        if kind == 'equal':
+            continue
+        if not _supported_pdf_change(original[start:stop], native[begin:end], native, begin):
+            return False
+        left = ranges[start][0] if start < len(ranges) else len(block.text)
+        right = ranges[stop - 1][1] if start < stop else left
+        if any(left < f.text_range[1] and right > f.text_range[0] for f in formulas):
+            return False
+        changes.append((left, right, native[begin:end]))
+    return changes
+
+
+def _aligned_pdf_region(native_region, ocr_region):
+    return coverage(native_region, ocr_region) >= .65 and coverage(ocr_region, native_region) >= .55
+
+
+_ANSWER_LINE = re.compile(r'[_＿](?:[ \t]*[_＿])*')
+_ANSWER_ALIGNMENT_TOKEN = re.compile(_ANSWER_LINE.pattern + r'|[^$\s]')
+
+
+def _blank_alignment(text):
+    """Return comparable glyphs, their original positions, and blank boundaries."""
+    glyphs, locations, blanks = [], [], []
+    for token in _ANSWER_ALIGNMENT_TOKEN.finditer(text):
+        value = token[0]
+        if value[0] in '_＿':
+            blanks.append((len(glyphs), value.count('_') + value.count('＿')))
+            continue
+        normalized = normalize('NFKC', value).translate(_PDF_PUNCTUATION)
+        glyphs.extend(normalized)
+        locations.extend([token.span()] * len(normalized))
+    return ''.join(glyphs), locations, blanks
+
+
+def _shared_prefix_length(first, second):
+    return next((index for index, (a, b) in enumerate(zip(first, second)) if a != b), min(len(first), len(second)))
+
+
+def _answer_line_offset(reference, boundary, current):
+    # Demand matching text beside the blank. An equal best match is ambiguous.
+    before, after = reference[max(0, boundary - 8):boundary][::-1], reference[boundary:boundary + 8]
+    scores = []
+    for index in range(len(current) + 1):
+        left = _shared_prefix_length(before, current[max(0, index - 8):index][::-1])
+        right = _shared_prefix_length(after, current[index:index + 8])
+        if (before and not left) or (after and not right) or left + right < min(4, len(reference)):
+            continue
+        scores.append((left + right, index))
+    scores.sort(reverse=True)
+    if scores and (len(scores) == 1 or scores[0][0] > scores[1][0]):
+        return scores[0][1]
+    return None
+
+
+def _answer_line_changes(text, glyphs, locations, reference, blanks):
+    math = list(_math_spans(text))
+    for boundary, width in blanks:
+        index = _answer_line_offset(reference, boundary, glyphs)
+        if index is None or not 3 <= width <= 48:
+            continue
+        left = locations[index - 1][1] if index else 0
+        right = locations[index][0] if index < len(locations) else len(text)
+        known = _ANSWER_LINE.search(text, left, right)
+        if known:
+            left, right = known.span()
+        else:
+            # Place a blank before the opening delimiter of an adjoining unit.
+            right = next((start for start, body, _, _, _, _ in math if left <= start < body == right), right)
+            left = right
+        if left > right or any(start < right and left < end for start, _, _, end, _, _ in math):
+            continue
+        replacement = '_' * width
+        if text[left:right] != replacement:
+            yield left, right, replacement
+
+
+def _restore_answer_lines(doc, native, formulas_by_line):
+    sources = {}
+    for text, rect in native:
+        if rect is None or not re.search(r'[_＿](?:[ \t]*[_＿]){2}', text):
+            continue
+        glyphs, _, blanks = _blank_alignment(text)
+        matches = [block for block in doc.blocks if block.kind == 'text' and block.location is not None
+                   and coverage(rect, block.location) >= .65]
+        if glyphs and len(matches) == 1:
+            sources.setdefault(matches[0].id, []).append((glyphs, blanks, rect))
+    for block in doc.blocks:
+        if block.id not in sources:
+            continue
+        glyphs, locations, _ = _blank_alignment(block.text)
+        proposals = {}
+        for reference, blanks, rect in sources[block.id]:
+            same_width = min(rect.width, block.location.width) >= .8 * max(rect.width, block.location.width)
+            if len(reference) < 4 and (reference != glyphs or not same_width):
+                continue
+            for left, right, value in _answer_line_changes(block.text, glyphs, locations, reference, blanks):
+                proposals.setdefault((left, right), set()).add(value)
+        changes = [(left, right, next(iter(values))) for (left, right), values in proposals.items() if len(values) == 1]
+        for left, right, value in sorted(changes, reverse=True):
+            block.text = block.text[:left] + value + block.text[right:]
+        for formula in formulas_by_line.get(block.id, []):
+            start, end = formula.text_range
+            displacement = sum(len(value) - (right - left) for left, right, value in changes if right <= start)
+            formula.text_range = start + displacement, end + displacement
+
+
+def apply_pdf_text(document, native_lines, *, preview_path=None):
+    """Correct only supported glyph changes with unique text and pixel alignment."""
+    doc = ContentDocument.model_validate(document)
+    if doc.direction not in (None, 0) or doc.text_override is not None or not native_lines:
+        return document
+    native = [(line.get('styled_text', line['text']), rectangle(line['location'], doc.size)) for line in native_lines]
+    formulas_by_line = {}
+    for formula in doc.formulas:
+        if formula.text_range is not None:
+            formulas_by_line.setdefault(formula.line_id, []).append(formula)
+    _restore_answer_lines(doc, native, formulas_by_line)
+    from .ocr_reaction_conditions import restore_reaction_conditions
+    restore_reaction_conditions(doc, native, formulas_by_line, preview_path)
+    checked_blocks = {check.block_id for check in doc.pdf_text_checks}
+    for block in doc.blocks:
+        if len(doc.pdf_text_checks) >= 400:
+            break
+        if block.location is None or block.id in checked_blocks:
+            continue
+        aligned = [(text, rect) for text, rect in native if rect is not None
+                   and _aligned_pdf_region(rect, block.location)]
+        formulas = formulas_by_line.get(block.id, [])
+        candidates = [(raw, rect, _pdf_changes(block, _comparison_text(raw)[0], formulas))
+                      for raw, rect in aligned]
+        candidates = [(raw, rect, changes) for raw, rect, changes in candidates if changes is not None]
+        if not candidates:
+            continue
+        raw, rect, changes = candidates[0]
+        if len(candidates) > 1:
+            if all(change == [] for _, _, change in candidates):
+                continue
+            raw, rect, _ = next(candidate for candidate in candidates if candidate[2] != [])
+            changes = False
+        if changes == []:
+            continue
+        if changes and any(other is not block and other.location and _aligned_pdf_region(rect, other.location)
+                           for other in doc.blocks):
+            changes = False
+        if changes:
+            for start, end, value in reversed(changes):
+                block.text = block.text[:start] + value + block.text[end:]
+            for formula in formulas:
+                start, end = formula.text_range
+                displacement = sum(len(value) - (right - left) for left, right, value in changes if right <= start)
+                formula.text_range = start + displacement, end + displacement
+        doc.pdf_text_checks.append(PDFTextCheck(block_id=block.id, native_text=raw, location=rect,
+                                  status='adopted' if changes else 'needs_review'))
+    if sum(len(block.text) for block in doc.blocks) > 60000:
+        return document
+    return doc.model_dump(mode='json')
+
+
+def reconcile_pdf_ocr(result, native_lines, preview_path):
+    """Record the native layer alongside vendor evidence, without changing raw."""
+    if not native_lines or not result.get('content_document'):
+        return result
+    document = apply_pdf_text(result['content_document'], native_lines, preview_path=preview_path)
+    if document.get('pdf_text_checks'):
+        from .ocr_layout import suggest
+        document = suggest(preview_path, document)
+    return {**result, 'native_pdf_lines': native_lines, 'content_document': document,
+            'text': '\n'.join(block['text'] for block in document['blocks']),
+            'needs_review': result.get('needs_review', False) or any(
+                check['status'] == 'needs_review' for check in document.get('pdf_text_checks', []))}
+
+
+def restore_pdf_option_text(options, documents):
+    """Retain verified glyphs if extraction copied the corresponding raw choice."""
+    choices = {letter: set() for letter in 'ABCD'}
+    option = re.compile(r'\s*([A-D])[.．、)]\s*(.+)')
+    for document in documents:
+        adopted = {check['block_id'] for check in document.get('pdf_text_checks', []) if check['status'] == 'adopted'}
+        for block in document.get('blocks', []):
+            if block['id'] not in adopted:
+                continue
+            before = option.fullmatch(block['source'])
+            after = option.fullmatch(block['text'])
+            if before and after and before[1] == after[1]:
+                choices[before[1]].add((_comparison_text(before[2])[0], after[2]))
+    result = list(options)
+    for index, letter in enumerate('ABCD'):
+        if len(choices[letter]) == 1:
+            ((original, verified),) = choices[letter]
+            if _comparison_text(result[index])[0] == original:
+                result[index] = verified
+    return result

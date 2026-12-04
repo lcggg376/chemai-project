@@ -1,7 +1,11 @@
 """Actual provider adapters; no synthetic success or automatic reference answers."""
-from datetime import timedelta
+from contextlib import contextmanager
+from contextvars import ContextVar
+from datetime import timedelta, timezone
 from decimal import Decimal
+from email.utils import parsedate_to_datetime
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -18,6 +22,111 @@ from . import ocr_media as media
 
 class ProviderError(ValueError):
     pass
+
+
+class BaiduRequestWait(ProviderError):
+    def __init__(self, delay, *, sent=False, limited=False):
+        super().__init__('baidu_rate_limited')
+        self.delay = delay
+        self.sent = sent
+        self.limited = limited
+
+
+_DEFER_BAIDU = ContextVar('defer_baidu_waits', default=False)
+
+
+@contextmanager
+def defer_baidu_waits():
+    token = _DEFER_BAIDU.set(True)
+    try:
+        yield
+    finally:
+        _DEFER_BAIDU.reset(token)
+
+
+def _baidu_credentials():
+    return tuple(os.getenv(k, '') for k in ('BAIDU_OCR_API_KEY', 'BAIDU_OCR_SECRET_KEY'))
+
+
+def _positive_limit(name, default, convert):
+    try:
+        value = convert(os.getenv(name, ''))
+        if math.isfinite(value) and value > 0:
+            return value
+    except (ValueError, OverflowError):
+        pass
+    return default
+
+
+def _retry_after(value):
+    if value:
+        try:
+            delay = float(value)
+            if math.isfinite(delay) and delay >= 0:
+                return max(1.0, delay)
+        except ValueError:
+            try:
+                date = parsedate_to_datetime(value)
+                return max(1.0, date.replace(tzinfo=date.tzinfo or timezone.utc).timestamp() - time.time())
+            except (ValueError, OverflowError, OSError):
+                pass
+    return 1.0
+
+
+class _BaiduRequestGate:
+    """One process-wide budget, consumed at the actual doc_analysis request."""
+
+    def __init__(self):
+        self.changed = threading.Condition()
+        self.next_send = {}
+        self.in_flight = {}
+
+    def _delay(self, credentials, maximum, now):
+        capacity_delay = .25 if self.in_flight.get(credentials, 0) >= maximum else 0
+        return max(capacity_delay, self.next_send.get(credentials, now) - now)
+
+    def delay(self, credentials):
+        with self.changed:
+            maximum = _positive_limit('BAIDU_OCR_MAX_IN_FLIGHT', 2, int)
+            return self._delay(credentials, maximum, time.monotonic())
+
+    def cooldown(self, credentials, delay):
+        with self.changed:
+            self.next_send[credentials] = max(self.next_send.get(credentials, 0),
+                                              time.monotonic() + delay)
+            self.changed.notify_all()
+
+    @contextmanager
+    def request(self, credentials, *, defer):
+        spacing = 1 / _positive_limit('BAIDU_OCR_REQUESTS_PER_SECOND', 1.0, float)
+        maximum = _positive_limit('BAIDU_OCR_MAX_IN_FLIGHT', 2, int)
+        with self.changed:
+            deadline = time.monotonic() + 10
+            while True:
+                now = time.monotonic()
+                delay = self._delay(credentials, maximum, now)
+                if delay <= 0:
+                    self.next_send[credentials] = now + spacing
+                    self.in_flight[credentials] = self.in_flight.get(credentials, 0) + 1
+                    break
+                if defer:
+                    raise BaiduRequestWait(delay)
+                if delay > deadline - now:
+                    raise ProviderError('baidu_rate_limited')
+                self.changed.wait(timeout=delay)
+        try:
+            yield
+        finally:
+            with self.changed:
+                self.in_flight[credentials] -= 1
+                self.changed.notify_all()
+
+
+_BAIDU_GATE = _BaiduRequestGate()
+
+
+def baidu_request_delay():
+    return _BAIDU_GATE.delay(_baidu_credentials())
 
 
 def capabilities():
@@ -42,7 +151,7 @@ class BaiduOCR:
         self._credentials = None
 
     def token(self, force=False):
-        credentials = tuple(os.getenv(k, '') for k in ('BAIDU_OCR_API_KEY', 'BAIDU_OCR_SECRET_KEY'))
+        credentials = _baidu_credentials()
         if not all(credentials):
             raise ProviderError('baidu_not_configured')
         with self._lock:
@@ -66,31 +175,36 @@ class BaiduOCR:
         image, size = media.baidu_image(path)
         params = {'image': image, 'words_type': 'handprint_mix', 'recg_formula': 'true',
                   'detect_direction': 'true', 'line_probability': 'true', 'result_type': 'big'}
+        credentials = _baidu_credentials()
+        defer = _DEFER_BAIDU.get()
+        sent = False
         refreshed = False
         for attempt in range(3):
             try:
-                response = httpx.post('https://aip.baidubce.com/rest/2.0/ocr/v1/doc_analysis',
-                    params={'access_token': self.token()}, data=params, timeout=45)
-                if response.status_code == 429:
-                    if attempt == 2:
-                        raise ProviderError('baidu_rate_limited')
-                    try:
-                        delay = min(10, max(0, float(response.headers.get('Retry-After', 1))))
-                    except ValueError:
-                        delay = 1
-                    time.sleep(delay)
-                    continue
-                response.raise_for_status()
-                if len(response.content) > 2_000_000:
-                    raise ProviderError('baidu_response_too_large')
-                raw = response.json()
-                error = raw.get('error_code')
+                token = self.token()
+                with _BAIDU_GATE.request(credentials, defer=defer):
+                    sent = True
+                    response = httpx.post('https://aip.baidubce.com/rest/2.0/ocr/v1/doc_analysis',
+                        params={'access_token': token}, data=params, timeout=45)
+                    error = None
+                    if response.status_code != 429:
+                        response.raise_for_status()
+                        if len(response.content) > 2_000_000:
+                            raise ProviderError('baidu_response_too_large')
+                        raw = response.json()
+                        error = raw.get('error_code')
+                    if response.status_code == 429 or error == 18:
+                        delay = _retry_after(response.headers.get('Retry-After'))
+                        _BAIDU_GATE.cooldown(credentials, delay)
+                        raise BaiduRequestWait(delay, sent=True, limited=True)
                 if error in (110, 111) and not refreshed:
+                    if attempt == 2:
+                        raise ProviderError('baidu_auth_failed')
                     self.token(force=True)
                     refreshed = True
                     continue
                 if error:
-                    code = ('baidu_auth_failed' if error in (100, 110, 111) else 'baidu_rate_limited' if error == 18
+                    code = ('baidu_auth_failed' if error in (100, 110, 111)
                             else 'baidu_quota_exhausted' if error in (17, 19) else 'baidu_api_error')
                     raise ProviderError(code)
                 normalized = self.normalize(raw, size)
@@ -98,6 +212,12 @@ class BaiduOCR:
                 normalized['content_document'] = suggest(path, normalized['content_document'])
                 normalized['text'] = '\n'.join(b['text'] for b in normalized['content_document']['blocks'])
                 return normalized
+            except BaiduRequestWait as wait:
+                if defer:
+                    wait.sent = sent
+                    raise
+                if attempt == 2 or wait.delay > 10:
+                    raise ProviderError('baidu_rate_limited') from None
             except ProviderError:
                 raise
             except (httpx.TimeoutException, httpx.NetworkError):

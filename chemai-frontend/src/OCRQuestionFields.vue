@@ -3,9 +3,8 @@ import {computed,ref} from 'vue'
 import QuestionVisuals from './QuestionVisuals.vue'
 import QuestionOptions from './QuestionOptions.vue'
 import FormulaField from './FormulaField.vue'
-import {render} from './formula.js'
 const model=defineModel({type:Object,required:true})
-defineProps({disabled:Boolean,api:Function,imageEditable:Boolean,fieldOrigins:Object})
+defineProps({disabled:Boolean,api:Function,imageEditable:Boolean,fieldOrigins:Object,savedStem:String})
 const emit=defineEmits(['dirty','edit-images'])
 const editing=ref(false)
 const tags=computed({get:()=>model.value.knowledge_points?.join('，')||'',set:value=>{model.value.knowledge_points=value.split(/[,，、\n]/).map(x=>x.trim()).filter(Boolean)}})
@@ -14,8 +13,7 @@ const tags=computed({get:()=>model.value.knowledge_points?.join('，')||'',set:v
   <fieldset :disabled="disabled" class="ocr-question-fields" @input="emit('dirty')" @change="emit('dirty')">
     <div class="content-heading"><h3>题目内容</h3><button type="button" class="text-button" :aria-expanded="editing" @click="editing=!editing">{{editing?'返回题目效果':'修改题干 / 选项'}}</button></div>
     <div v-if="!editing" class="question-reading">
-      <div class="formula-text" v-html="render(model.content||'尚未提取到题干，请点击右上方修改。')"></div>
-      <QuestionVisuals :content="model.visual_content" :api="api" slot="content"/>
+      <QuestionVisuals :stem="model.content||'尚未提取到题干，请点击右上方修改。'" :inline-illustrations="model.question_type!=='choice'&&(savedStem===undefined||model.content===savedStem)" :content="model.visual_content" :api="api" slot="content"/>
       <QuestionOptions v-if="model.question_type==='choice'" :options="model.options" :content="model.visual_content" :api="api"/>
     </div>
     <button v-if="imageEditable&&!editing" type="button" class="text-button image-edit-link" @click="emit('edit-images')">图片不对或缺图？调整这道题的图片</button>

@@ -6,10 +6,13 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.auth import load_principal
 from app.models import Question
+from app.ocr_document import PROCESSOR_VERSION
 from app.ocr_models import (OCRPage, OCRBatch, OCRQuestionDraft, OCREvidence,
                             OCRJob, OCRImportReceipt, OCRAudit)
-from app.services import ocr_providers as providers
+from app.services import ocr_documents as documents, ocr_providers as providers
+from app.services.ocr_common import transaction
 from test_auth import seeded, settings, login
 from test_ocr import client, drain, get_batch
 from test_ocr_auto_visuals import flow_page
@@ -177,3 +180,79 @@ def test_multi_page_visual_refresh_records_each_adopted_source_version(client, e
     assert len(draft['data']['visual_content']['blocks']) == 2
     source = next(s for s in draft['sources'] if s['page_id'] == other_id)
     assert source['revision'] == 4 and source['snippet'] == '另一页最新原文'
+
+
+def historical_projection(db, page_id):
+    page = db.get(OCRPage, page_id)
+    page.content_document = {**page.content_document, 'processor_version': '1'}
+    db.commit()
+    return page
+
+
+def test_stale_projection_rebuilds_saved_evidence_without_rewriting_drafts(client, engine, seeded, monkeypatch):
+    _, identity, page_id, draft_id = historic(client, engine, seeded, monkeypatch)
+    with Session(engine) as db:
+        page = historical_projection(db, page_id)
+        batch = db.get(OCRBatch, identity)
+        draft = db.get(OCRQuestionDraft, draft_id)
+        revision = page.revision
+        original_draft = deepcopy(draft.data), deepcopy(draft.sources), draft.revision
+        original_evidence = db.scalar(select(OCREvidence).where(OCREvidence.page_id == page_id))
+        assert documents.stale_paper_evidence_ids(db, batch) == (page_id,)
+        updates = documents.build_paper_evidence_updates(db, load_principal(db, batch.account_id), batch)
+        assert page.revision == revision and page.content_document['processor_version'] == '1'
+        assert updates[page_id]['document']['processor_version'] == PROCESSOR_VERSION
+        assert updates[page_id]['document']['evidence_id'] == original_evidence.evidence_id
+        assert updates[page_id]['document']['regions'][0]['kind'] == 'image'
+        db.rollback()
+        with transaction(db):
+            assert documents.apply_paper_evidence_updates(db, batch, updates) == (page_id,)
+        assert page.revision == revision + 1 and page.content_document['processor_version'] == PROCESSOR_VERSION
+        assert (draft.data, draft.sources, draft.revision) == original_draft
+        assert documents.stale_paper_evidence_ids(db, batch) == ()
+        assert len(list(db.scalars(select(OCREvidence).where(OCREvidence.page_id == page_id)))) == 1
+
+
+@pytest.mark.parametrize('change', ['revision', 'pending', 'failed', 'text_override', 'legacy_text'])
+def test_stale_projection_does_not_override_current_page_or_legacy_edit(client, engine, seeded, monkeypatch, change):
+    headers, identity, page_id, _ = historic(client, engine, seeded, monkeypatch)
+    with Session(engine) as db:
+        page = historical_projection(db, page_id)
+        batch = db.get(OCRBatch, identity)
+        updates = documents.build_paper_evidence_updates(db, load_principal(db, batch.account_id), batch)
+        revision = page.revision
+        if change == 'legacy_text':
+            page.content_document = None
+        elif change == 'revision':
+            page.revision += 1
+        elif change == 'text_override':
+            page.content_document = {**page.content_document, 'text_override': '原文校对'}
+        else:
+            db.add(OCRJob(batch_id=identity, kind='ocr', target_key=f'page:{page_id}', input_key='new-recognition',
+                          generation=batch.generation, state=change, page_id=page_id, payload={'revision': revision}))
+        db.commit()
+    if change == 'legacy_text':
+        edited = client.patch(f'/api/ocr/pages/{page_id}', headers=headers, json={'revision': revision, 'text': '原文校对'})
+        assert edited.status_code == 200, edited.text
+    with Session(engine) as db:
+        page = db.get(OCRPage, page_id)
+        batch = db.get(OCRBatch, identity)
+        original = deepcopy(page.content_document), page.text, page.revision
+        if change in ('text_override', 'legacy_text'):
+            assert documents.stale_paper_evidence_ids(db, batch) == ()
+        with transaction(db):
+            assert documents.apply_paper_evidence_updates(db, batch, updates) == ()
+        assert (page.content_document, page.text, page.revision) == original
+
+
+def test_stale_projection_skips_malformed_provider_blocks(client, engine, seeded, monkeypatch):
+    _, identity, page_id, _ = historic(client, engine, seeded, monkeypatch)
+    with Session(engine) as db:
+        page = historical_projection(db, page_id)
+        original = deepcopy(page.content_document), page.revision
+        db.add(OCREvidence(page_id=page_id, provider='baidu:doc_analysis',
+                           result={'raw': {'results': [None]}, 'size': page.geometry['size']}))
+        db.commit()
+        batch = db.get(OCRBatch, identity)
+        assert documents.build_paper_evidence_updates(db, load_principal(db, batch.account_id), batch) == {}
+        assert (page.content_document, page.revision) == original

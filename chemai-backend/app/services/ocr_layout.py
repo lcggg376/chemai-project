@@ -2,6 +2,8 @@
 import hashlib
 import json
 import re
+from statistics import median
+from types import SimpleNamespace
 
 from PIL import Image, ImageDraw
 from ..ocr_document import ContentDocument, TableLayout, TableCell, Rectangle, Region, TableContent
@@ -97,13 +99,17 @@ def suggest(path, document):
             for index, block_id in zip(positions, ordered):
                 doc.blocks[index] = by_id[block_id]
     if doc.text_override is None:
-        doc.regions = _suggest_regions(image, doc, grid_lines)
+        doc.regions, doc.layouts = _suggest_regions(image, doc, grid_lines)
     return ContentDocument.model_validate(doc.model_dump()).model_dump(mode='json')
 
 
-_QUESTION = re.compile(r'^\s*(\d+)[.、．]\s*')
+_QUESTION = re.compile(r'^\s*(\d+)[.、．](?!\d)\s*')
+_SUBPART = re.compile(r'^\s*(?:[（(]\s*\d+\s*[)）]|[①-⑳⑴-⒇])')
 _OPTION = re.compile(r'^\s*([A-D])[.、．]\s*')
 _ANSWER = re.compile(r'^\s*【\s*(?:答案|参考答案|解析|详解|分析)\s*】')
+_CJK = re.compile(r'[\u3400-\u9fff]')
+_SHORT_PROSE_END = re.compile(r'^(?:[_＿]+|[Ⅰ-ⅫIVX]+)\s*。$')
+_VISUAL_PROMPT = re.compile(r'(?:工艺|流程|曲线|装置|结构|反应).{0,8}(?:如图|如下|见图)')
 _AUTO = ('auto_flow_', 'auto_image_', 'auto_table_', 'auto_option_')
 
 
@@ -124,13 +130,13 @@ def _candidate(kind, rect, label, slot='content', table=None):
                   kind='table' if table else 'image', table=table, confirmed=False)
 
 
-def bind_continuation_regions(document, contexts):
-    """Bind measured tables to an explicitly established same-file continuation.
+def bind_continuation_regions(document, contexts, *, preview_path=None):
+    """Bind original tables and figures to an explicitly established continuation.
 
     The caller supplies {question_label, block_ids} for a unique contiguous
     source section before its reference-answer boundary. This helper never
-    infers a question number, combines page coordinate systems, or invents a
-    crop when the current page has no measured layout.
+    infers a question number or combines page coordinate systems. Figures
+    require source pixels in an unambiguous block span.
     """
     if not contexts:
         return document
@@ -193,13 +199,29 @@ def bind_continuation_regions(document, contexts):
             doc.regions[existing] = region
         cells_used += after - before
         text_used += table_text - previous_text
+    if preview_path is not None and bindings:
+        try:
+            with Image.open(preview_path) as preview:
+                if tuple(preview.size) == tuple(doc.size):
+                    _bind_continuation_figures(preview.convert('L'), doc, bindings)
+        except OSError:
+            pass  # Continue using measured tables if the source pixels are unavailable.
     return ContentDocument.model_validate(doc.model_dump()).model_dump(mode='json')
 
 
 def _sections(doc):
-    anchors = [(b, _QUESTION.match(b.text)) for b in doc.blocks if b.location and _QUESTION.match(b.text)]
+    from .ocr_metadata import FOOTER, HEADER, source_sections
+    lines, source_blocks = [], []
+    for block in doc.blocks:
+        block_lines = block.text.split('\n')
+        lines.extend(block_lines)
+        source_blocks.extend([block] * len(block_lines))
+    page = SimpleNamespace(page_id=0, file_id=0, number=0, revision=0, text='\n'.join(lines))
+    anchors = [(source_blocks[s['start']], s['label']) for s in source_sections([page]).values()
+               if not s['ambiguous'] and source_blocks[s['start']].location
+               and not _SUBPART.match(source_blocks[s['start']].text)]
     anchors.sort(key=lambda item: (item[0].location.top, item[0].location.left))
-    for index, (anchor, match) in enumerate(anchors):
+    for index, (anchor, label) in enumerate(anchors):
         start = anchor.location.top
         end = anchors[index + 1][0].location.top if index + 1 < len(anchors) else doc.size[1]
         # A two-column reading order is not inferred from single-column bands.
@@ -207,11 +229,11 @@ def _sections(doc):
                 start - anchors[index-1][0].location.top < anchor.location.height * 2):
             continue
         blocks = [b for b in doc.blocks if b.location and start <= b.location.top < end]
-        reference = [b.location.top for b in blocks if _ANSWER.match(b.text)]
+        reference = [b.location.top for b in blocks if HEADER.match(b.text) or FOOTER.match(b.text)]
         if reference:
             end = min(reference)
             blocks = [b for b in blocks if b.location.top < end]
-        yield match[1], anchor, end, blocks
+        yield label, anchor, end, blocks
 
 
 def _ink_bounds(image, bounds, pad=5):
@@ -228,23 +250,141 @@ def _ink_bounds(image, bounds, pad=5):
     return Rectangle(left=x0, top=y0, width=x1-x0, height=y1-y0)
 
 
-def _has_unread_graphic(image, rect, blocks):
+def _has_unread_graphic(image, rect, blocks, grid_lines=None, *, min_height=10, min_pixels=45):
     bounds = (int(rect.left), int(rect.top), int(rect.left + rect.width), int(rect.top + rect.height))
     mask = image.crop(bounds).point(lambda value: 255 if value < 150 else 0)
     draw = ImageDraw.Draw(mask)
     for block in blocks:
         loc = block.location
+        if loc is None:
+            continue
         draw.rectangle((loc.left-rect.left-2, loc.top-rect.top-2,
                         loc.left+loc.width-rect.left+2, loc.top+loc.height-rect.top+2), fill=0)
+    if grid_lines:
+        xs, ys = grid_lines
+        for x in xs:
+            draw.line((x-rect.left, 0, x-rect.left, mask.height), fill=0, width=7)
+        for y in ys:
+            draw.line((0, y-rect.top, mask.width, y-rect.top), fill=0, width=7)
     residual = mask.getbbox()
-    return bool(residual and residual[2]-residual[0] >= 24 and residual[3]-residual[1] >= 10
-                and sum(mask.histogram()[1:]) >= 45)
+    return bool(residual and residual[2]-residual[0] >= 24 and residual[3]-residual[1] >= min_height
+                and sum(mask.histogram()[1:]) >= min_pixels)
+
+
+def _padded_rect(size, left, top, right, bottom):
+    x, y = max(0, left-3), max(0, top-3)
+    return Rectangle(left=x, top=y, width=min(size[0], right+3)-x, height=min(size[1], bottom+3)-y)
+
+
+def _option_crops(image, doc, rows, grid, blocks):
+    xs, ys = grid
+    # Measured cells may include a separate caption row, as in 2×2
+    # apparatus layouts, or the caption and figure can share one cell.
+    if len(xs) == 5 and len(ys) >= 3:
+        option_rows = [(0, len(rows), len(rows)-1, 'ABCD')]
+    elif len(xs) == 3 and len(ys) in (3, 5):
+        step = len(rows) // 2
+        option_rows = [(0, step, step-1, 'AB'), (step, 2*step, 2*step-1, 'CD')]
+    else:
+        return []
+    rectangles = []
+    for first, last, caption_row, letters in option_rows:
+        labels = [_OPTION.match(value) for value in rows[caption_row]]
+        if not all(labels) or [m[1] for m in labels] != list(letters):
+            return []
+        for column, letter in enumerate(letters):
+            rect = _padded_rect(doc.size, xs[column], ys[first], xs[column+1], ys[last])
+            if not _has_unread_graphic(image, rect, blocks, grid):
+                return []
+            rectangles.append((letter, rect))
+    return rectangles
+
+
+def _figure_in_question(image, section, grid=None):
+    _, anchor, end, blocks = section
+    options = [b for b in blocks if b.kind != 'answer_control' and _OPTION.match(b.text)
+               and (grid is None or b.location.top >= grid.top + grid.height)]
+    if not options and grid is None:
+        return None
+    top = anchor.location.top + anchor.location.height + 2
+    bottom = min((b.location.top for b in options), default=end) - 5
+    middle = [b for b in blocks if top <= b.location.top < bottom]
+    # A prose continuation above the figure belongs to the question stem.
+    for block in sorted(middle, key=lambda b: b.location.top):
+        if len(block.text) > 18 and re.search(r'[，,。；;]', block.text):
+            top = max(top, block.location.top + block.location.height + 3)
+        else:
+            break
+    if bottom - top < 12:
+        return None
+    left = max(0, min(b.location.left for b in blocks) - 20)
+    right = min(image.width, max(b.location.left+b.location.width for b in blocks) + 20)
+    return _ink_bounds(image, (left, top, right, bottom))
+
+
+def _prose_boundary(block):
+    text = block.text.strip()
+    cjk = len(_CJK.findall(text))
+    return bool(_QUESTION.match(text) or _SUBPART.match(text) or _OPTION.match(text)
+                or _SHORT_PROSE_END.fullmatch(text) or cjk >= 6
+                or cjk >= 2 and text.endswith(('。', '：', ':', '？', '；')))
+
+
+def _figures_between_text(image, doc, blocks, top, bottom, *, foreign=()):
+    """Crop image-rich gaps between actual prose lines, keeping nearby labels."""
+    anchors = sorted((block.location for block in blocks if _prose_boundary(block)), key=lambda rect: rect.top)
+    if not anchors:
+        return
+    median_height = median(rect.height for rect in anchors)
+    min_height = max(24, median_height * 1.35)
+    left = max(0, min(block.location.left for block in blocks) - 30)
+    right = min(image.width, max(block.location.left+block.location.width for block in blocks) + 30)
+    spans = [(rect.top, rect.top + rect.height) for rect in anchors]
+    spans.append((bottom, bottom))
+    for start, end in spans:
+        band_top = top+2
+        crop = _ink_bounds(image, (left, band_top, right, start-2)) if start-top >= min_height else None
+        top = max(top, end)
+        if not crop or crop.height < min_height or crop.width < median_height * 2:
+            continue
+        labels = [block.location for block in blocks if not _prose_boundary(block)
+                  and band_top <= block.location.top and block.location.top+block.location.height < start
+                  and _overlap(crop, block.location) > .05]
+        if labels:
+            rects = [crop, *labels]
+            x, y = min(r.left for r in rects), min(r.top for r in rects)
+            crop = Rectangle(left=x, top=y, width=max(r.left+r.width for r in rects)-x,
+                             height=max(r.top+r.height for r in rects)-y)
+        if any(_overlap(crop, rect) > .2 for rect in foreign) or any(
+                _overlap(crop, table.rect) > .35 for table in doc.layouts):
+            continue
+        if _has_unread_graphic(image, crop, blocks, min_height=min_height, min_pixels=90):
+            yield crop
+
+
+def _bind_continuation_figures(image, doc, bindings):
+    for label, identifiers in bindings:
+        blocks = [block for block in doc.blocks if block.id in identifiers and block.location]
+        if not blocks:
+            continue
+        foreign = [block.location for block in doc.blocks if block.id not in identifiers and block.location]
+        first = min(block.location.top for block in blocks)
+        last = max(block.location.top+block.location.height for block in blocks)
+        top = max((rect.top+rect.height for rect in foreign if rect.top+rect.height <= first), default=0)
+        bottom = min((rect.top for rect in foreign if rect.top >= last), default=doc.size[1])
+        for crop in _figures_between_text(image, doc, blocks, top, bottom, foreign=foreign):
+            if any(_overlap(old.rect, crop) > .6 for old in doc.regions):
+                continue
+            if len(doc.regions) >= 100:
+                return
+            doc.regions.append(_candidate('image', crop, label))
 
 
 def _suggest_regions(image, doc, grid_lines):
-    regions = list(doc.regions)
+    regions = [r for r in doc.regions if r.confirmed or not automatic_region({'id': r.id})]
     sections = list(_sections(doc))
     by_id = {b.id: b for b in doc.blocks}
+    text_layouts = []
     cells_used = sum(len(t.cells) for t in doc.layouts) + sum(
         sum(len(row) for row in r.table.rows) for r in regions if r.table)
 
@@ -270,58 +410,51 @@ def _suggest_regions(image, doc, grid_lines):
         cells_used += extra
 
     for table, (xs, ys) in zip(doc.layouts, grid_lines):
-        owner = next((label for label, anchor, end, _ in sections
-                      if anchor.location.top <= table.rect.top and table.rect.top + table.rect.height <= end), None)
-        if owner is None:
-            continue
+        section = next((s for s in sections if s[1].location.top <= table.rect.top
+                        and table.rect.top + table.rect.height <= s[2]), None)
         rows = [['' for _ in range(table.columns)] for _ in range(table.rows)]
         for cell in table.cells:
             rows[cell.row][cell.column] = '\n'.join(by_id[k].text for k in sorted(cell.block_ids,
                 key=lambda key: (by_id[key].location.top, by_id[key].location.left)))
-        # A real four-column picture-choice grid has A-D labels in its last
-        # row. Crop the measured columns; never infer equally sized columns.
-        labels = [_OPTION.match(value) for value in rows[-1]]
-        if table.columns == 4 and table.rows >= 2 and all(labels) and [m[1] for m in labels] == list('ABCD'):
-            for column, letter in enumerate('ABCD'):
-                rect = Rectangle(left=max(0, xs[column]-3), top=max(0, ys[0]-3),
-                    width=min(doc.size[0], xs[column+1]+3)-max(0, xs[column]-3),
-                    height=min(doc.size[1], ys[-1]+3)-max(0, ys[0]-3))
-                append(_candidate('option', rect, owner, letter))
-        else:
+        grid = xs, ys
+        # Remove the frame and measured ruling before testing for graphic ink.
+        # A wired apparatus can itself have several convincing "cells".
+        grid_blocks = [b for b in doc.blocks if b.location and _overlap(b.location, table.rect) > .15]
+        rect = _padded_rect(doc.size, xs[0], ys[0], xs[-1], ys[-1])
+        if _has_unread_graphic(image, rect, grid_blocks, grid):
+            if section and (crops := _option_crops(image, doc, rows, grid, grid_blocks)):
+                for letter, option_rect in crops:
+                    append(_candidate('option', option_rect, section[0], letter))
+            elif section:
+                expanded = _figure_in_question(image, section, table.rect)
+                if expanded and _overlap(expanded, table.rect) >= .8:
+                    left, top = min(rect.left, expanded.left), min(rect.top, expanded.top)
+                    right = max(rect.left + rect.width, expanded.left + expanded.width)
+                    bottom = max(rect.top + rect.height, expanded.top + expanded.height)
+                    rect = Rectangle(left=left, top=top, width=right-left, height=bottom-top)
+                append(_candidate('image', rect, section[0]))
+            continue
+        text_layouts.append(table)
+        if section:
             if any(len(cell) > 3000 for row in rows for cell in row) or sum(len(cell) for row in rows for cell in row) > 60000:
                 continue
-            rect = Rectangle(left=max(0, table.rect.left-3), top=max(0, table.rect.top-3),
-                width=min(doc.size[0], table.rect.left+table.rect.width+3)-max(0, table.rect.left-3),
-                height=min(doc.size[1], table.rect.top+table.rect.height+3)-max(0, table.rect.top-3))
-            append(_candidate('table', rect, owner, table=TableContent(rows=rows)))
+            append(_candidate('table', rect, section[0], table=TableContent(rows=rows)))
 
-    for label, anchor, end, blocks in sections:
-        options = [b for b in blocks if b.kind != 'answer_control' and _OPTION.match(b.text)]
-        if not options:
+    for section in sections:
+        label, anchor, end, blocks = section
+        if any(_SUBPART.match(block.text) for block in blocks) or any(_VISUAL_PROMPT.search(block.text) for block in blocks):
+            for crop in _figures_between_text(image, doc, blocks, anchor.location.top, end):
+                append(_candidate('image', crop, label))
             continue
-        top = anchor.location.top + anchor.location.height + 2
-        bottom = min(b.location.top for b in options) - 5
-        middle = [b for b in blocks if top <= b.location.top < bottom]
-        # Keep continuation prose above a figure in ordinary text, not in a
-        # source-image substitution. Only its later graphical band is cropped.
-        for block in sorted(middle, key=lambda b: b.location.top):
-            if len(block.text) > 18 and re.search(r'[，,。；;]', block.text):
-                top = max(top, block.location.top + block.location.height + 3)
-            else:
-                break
-        middle = [b for b in middle if b.location.top >= top]
-        if bottom - top < 12:
-            continue
-        left = max(0, min(b.location.left for b in blocks) - 20)
-        right = min(doc.size[0], max(b.location.left+b.location.width for b in blocks) + 20)
-        rect = _ink_bounds(image, (left, top, right, bottom))
+        rect = _figure_in_question(image, section)
         if not rect or any(_overlap(rect, table.rect) > .4 for table in doc.layouts):
             continue
+        middle = [b for b in blocks if rect.top <= b.location.top < rect.top + rect.height]
         flow = bool(re.search(r'转化关系|转化流程|流程图', anchor.text))
         if not flow and not _has_unread_graphic(image, rect, middle):
             continue
         append(_candidate('flow' if flow else 'image', rect, label))
-    return regions
+    return regions, text_layouts
 
 
 def visual_source_block_ids(document):
